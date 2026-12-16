@@ -1111,12 +1111,15 @@ mod tests {
         let copy = dictionary.clone();
         drop(dictionary);
         assert_eq!(lemmas(&copy, "mice"), ["mouse"]);
+        // Windows neither writes nor deletes a file mapped into memory
+        drop(copy);
         assert!(matches!(
             Dictionary::open(dir.join("none")),
             Err(Error::Io(_))
         ));
-        std::fs::write(&path, b"").unwrap();
-        assert!(matches!(Dictionary::open(&path), Err(Error::Format(_))));
+        let empty = dir.join("empty.dict");
+        std::fs::write(&empty, b"").unwrap();
+        assert!(matches!(Dictionary::open(&empty), Err(Error::Format(_))));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
