@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "enmorph"
-version = "0.1.0.dev1"
+version = "0.1.0.dev2"
 description = "Fast English morphological analyzer written in Rust with a Python API"
 readme = "README.md"
 requires-python = ">=3.11"
