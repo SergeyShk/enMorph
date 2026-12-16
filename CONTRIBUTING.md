@@ -1,0 +1,60 @@
+# Contributing
+
+Bug reports, ideas and pull requests are welcome.
+
+## Reporting a bug or proposing an idea
+
+Open an [issue](https://github.com/SergeyShk/enMorph/issues/new/choose) using a template. A bug report needs the word forms or the code that reproduce it, the expected and actual result, and the versions of enMorph, Python and the OS. An idea needs the task you are solving and why the current features are not enough.
+
+## Development environment
+
+The project uses [uv](https://docs.astral.sh/uv/) for dependencies, [maturin](https://www.maturin.rs/) to build the Rust module and [ruff](https://docs.astral.sh/ruff/) for linting and formatting. Python 3.11 or newer and [Rust](https://www.rust-lang.org/tools/install) 1.88 or newer are required.
+
+```bash
+git clone https://github.com/SergeyShk/enMorph.git
+cd enMorph
+
+make deps                   # create the environment, install all dependencies and build the Rust module
+uv run pre-commit install   # hooks: linters on commit, tests on push
+```
+
+The Rust module is built when the package is installed into the environment; `uv run` rebuilds it when the files of `crates/` or `Cargo.toml` change. The full list of commands is in `make help`.
+
+## Checks
+
+Before submitting a pull request, these must pass:
+
+```bash
+make lint        # ruff check --fix, ruff format (code and Python in Markdown), mypy, cargo fmt, cargo clippy
+make test-cov    # pytest with docstring examples (doctest) and the coverage threshold, cargo test
+make docs-build  # mkdocs build --strict, if the documentation changed
+```
+
+The licenses of the Rust crates built into the module are in `THIRD-PARTY-NOTICES.txt` and go into the wheels; after a change of `Cargo.lock` the file is written again with `uv run python scripts/notices.py`, otherwise `test_third_party_notices` fails.
+
+CI runs the same on Python 3.11-3.15 and the free-threaded 3.14t and 3.15t (Linux) and on Windows and macOS for one Python version, and checks the build on the minimum Rust version 1.88. When raising the minimum Rust version, change it in `rust-version` in `Cargo.toml`, in the `msrv` job of `ci.yml` and on the installation pages of the documentation and in the README.
+
+## What a pull request is expected to contain
+
+- **One topic per pull request.** Unrelated changes go separately.
+- **Tests.** New code is covered by tests: Rust code by the tests in `crates/`, the Python API by the tests in `tests/`, Python coverage stays at 90% or higher.
+- **Documentation.** A change of the API comes with its page in `docs/`. Examples in docstrings and the documentation show the actual output.
+- **Compatibility.** Changes to the Python API, the analyses or the dictionary format come with an explanation in the pull request description: it goes into the release notes.
+- **Style.** Python code is formatted with ruff and its types are checked with mypy; Rust code is formatted with rustfmt and passes clippy without warnings (`make format`, `make lint`). Docstrings are in English in the project format (`Description`, `Arguments`, `Returns`, `Raises`, `Example`). Comments do not repeat what the code says.
+- **Commits.** Messages in English, imperative mood: "Add ...", "Fix ...", "Remove ...".
+
+The pull request description answers two questions: what was done and why. If it closes an issue, mention its number.
+
+## Repository layout
+
+- `crates/enmorph/` - the analyzer core in Rust, published on crates.io.
+- `crates/enmorph-py/` - the Python module `enmorph._enmorph` built with PyO3, not published separately.
+- `python/enmorph/` - the Python package.
+- `tests/` - tests of the Python package.
+- `docs/` - MkDocs (Material) documentation, `mkdocs.yml` - its navigation.
+- `scripts/` - `smoke.py` checks the installed package before publishing, `notices.py` writes the licenses of the crates.
+- `.github/workflows/` - CI (`ci.yml`), publishing (`publish.yml`), documentation (`docs.yml`).
+
+The sdist is made of the files tracked by git (`sdist-generator = "git"`), so that `maturin build --locked` works on it with all the members of the workspace in place. It can only be made inside a git checkout: `uv build` and `python -m build` fail on an unpacked source archive, while `pip install` and `maturin build` of the sdist work anywhere.
+
+The version lives in `pyproject.toml` and `Cargo.toml`, changed together; `tests/test_package.py` checks that they match. Releases are made through GitHub Releases, changes are described in the release notes, there is no separate CHANGELOG file.

@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use enMorph in research or software, please cite it."
+title: "enMorph, a fast morphological analyzer for English"
+type: software
+authors:
+  - family-names: Shkarin
+    given-names: Sergey
+    email: kouki.sergey@gmail.com
+repository-code: "https://github.com/SergeyShk/enMorph"
+url: "https://github.com/SergeyShk/enMorph/tree/master/docs"
+license: MIT
+keywords:
+  - english
+  - nlp
+  - morphology
+  - morphological analysis
+  - lemmatization
+  - inflection
+  - universal dependencies
+  - rust
+abstract: "enMorph is a morphological analyzer of English with a Rust core and a Python API: for a word form it finds the analyses in a dictionary - the lemma, the part of speech and the Universal Dependencies features - and gives the forms of a lexeme by their features. Work in progress."
