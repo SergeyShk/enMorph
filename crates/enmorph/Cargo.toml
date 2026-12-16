@@ -12,6 +12,20 @@ readme = "README.md"
 keywords = ["morphology", "english", "lemmatization", "inflection", "nlp"]
 categories = ["text-processing"]
 
+[features]
+default = ["bundled"]
+# The dictionary of enMorph from the crate enmorph-dict-en: Dictionary::bundled
+bundled = ["dep:enmorph-dict-en"]
+# Building dictionaries: Builder
+build = []
+
+[dependencies]
+bytemuck = "1.25.2"
+crc32fast = "1.5.6"
+enmorph-dict-en = { version = "=0.1.0-dev.2", path = "../enmorph-dict-en", optional = true }
+fst = "0.4.7"
+memmap2 = "0.9.12"
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

@@ -1,1 +1,38 @@
-//! Fast English morphological analyzer, the core of the enMorph library for Python
+//! English morphological analyzer: the analyses of a word form (lemma, part of speech and
+//! Universal Dependencies features), the most probable first. Word forms are kept in a finite
+//! state automaton, and their analyses are restored through paradigms
+//!
+//! ```no_run
+//! # #[cfg(feature = "bundled")] {
+//! use enmorph::Dictionary;
+//!
+//! let dictionary = Dictionary::bundled()?;
+//! let analyses = dictionary.analyze("mice");
+//! assert!(analyses.iter().any(|analysis| analysis.lemma == "mouse"));
+//! # }
+//! # Ok::<(), enmorph::Error>(())
+//! ```
+//!
+//! Features: `bundled` (on by default) - the dictionary of enMorph from the crate
+//! `enmorph-dict-en`, `build` - building dictionaries (`Builder`)
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
+mod alphabet;
+#[cfg(any(test, feature = "build"))]
+mod builder;
+mod dictionary;
+mod error;
+mod format;
+mod ud;
+
+#[cfg(feature = "build")]
+#[cfg_attr(docsrs, doc(cfg(feature = "build")))]
+pub use builder::Builder;
+pub use dictionary::{Analysis, Dictionary, Entry, Source};
+pub use error::Error;
+pub use ud::UdTag;
+
+/// Examples of the README of the crate are doc tests
+#[cfg(all(doctest, feature = "bundled"))]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

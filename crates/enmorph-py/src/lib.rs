@@ -1,14 +1,742 @@
 //! Python module `enmorph._enmorph`
 
+use std::collections::{BTreeSet, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+use pyo3::exceptions::{PyOSError, PyTypeError, PyValueError};
+use pyo3::intern;
 use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyByteArray, PyBytes, PyDict, PyFloat, PyIterator, PyList, PyString};
+
+/// How many words `analyze_many` and `lemmatize` read and analyze at a time without the GIL: the
+/// input is not copied whole, and Ctrl+C is checked between the chunks
+const CHUNK: usize = 8192;
+/// `errno` of an invalid argument, the same on POSIX and in the C runtime of Windows
+const EINVAL: i32 = 22;
+
+/// The functions that restore an analysis and an analyzer from pickle
+static RESTORE_ANALYSIS: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+static RESTORE_ANALYZER: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+
+/// Part of speech and features of a UD tag as text
+#[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct Tag {
+    pos: String,
+    feats: String,
+}
+
+impl Tag {
+    fn pairs(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.feats
+            .split('|')
+            .filter_map(|feat| feat.split_once('='))
+    }
+}
+
+/// Tags of the process, kept to its end: dictionaries have a few hundred, and an analysis refers to
+/// its tag without a reference count, which threads without the GIL would contend for
+static TAGS: Mutex<BTreeSet<&'static Tag>> = Mutex::new(BTreeSet::new());
+
+/// The tag of the process equal to `tag`
+fn interned(tag: Tag) -> &'static Tag {
+    let mut tags = TAGS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(&known) = tags.get(&tag) {
+        return known;
+    }
+    let tag: &'static Tag = Box::leak(Box::new(tag));
+    tags.insert(tag);
+    tag
+}
+
+/// Analysis of a word form
+///
+/// Description:
+///     Analyses are immutable and hashable; they are compared without the probability. Pickle
+///     keeps all their fields
+///
+/// Attributes:
+///     word (str): The word form as the dictionary spells it, in lower case
+///     lemma (str): The lemma in the case of its entry: "American", "I"
+///     pos (str): The part of speech of Universal Dependencies
+///     feats (dict[str, str]): The Universal Dependencies features
+///     prob (float): Share of the analysis among the analyses of the word, by the counts of a
+///         treebank; for a word it did not see equal, unless it is a form of several verbs it saw
+///         in other forms
+///     source (str): Where the analysis comes from: "dictionary"
+///
+/// Example:
+///     >>> from enmorph import Analyzer
+///     >>> analysis = Analyzer().analyze("Mice")[0]
+///     >>> analysis.word, analysis.lemma, analysis.pos, analysis.feats
+///     ('mice', 'mouse', 'NOUN', {'Number': 'Plur'})
+#[pyclass(frozen, module = "enmorph")]
+struct Analysis {
+    #[pyo3(get)]
+    word: String,
+    #[pyo3(get)]
+    lemma: String,
+    #[pyo3(get)]
+    prob: f64,
+    #[pyo3(get)]
+    source: &'static str,
+    tag: &'static Tag,
+}
+
+#[pymethods]
+impl Analysis {
+    #[getter]
+    fn pos(&self) -> &str {
+        &self.tag.pos
+    }
+
+    #[getter]
+    fn feats<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let feats = PyDict::new(py);
+        for (name, value) in self.tag.pairs() {
+            feats.set_item(name, value)?;
+        }
+        Ok(feats)
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        Ok(format!(
+            "Analysis(word={}, lemma={}, pos={}, feats={}, prob={}, source={})",
+            py_repr(py, &self.word)?,
+            py_repr(py, &self.lemma)?,
+            py_repr(py, &self.tag.pos)?,
+            self.feats(py)?.repr()?,
+            // Six significant digits: a tiny probability is not 0.000000
+            PyFloat::new(
+                py,
+                format!("{:.5e}", self.prob).parse().unwrap_or(self.prob)
+            )
+            .repr()?,
+            py_repr(py, self.source)?
+        ))
+    }
+
+    fn __eq__(&self, other: &Bound<'_, Self>) -> bool {
+        let other = other.get();
+        self.word == other.word
+            && self.lemma == other.lemma
+            && self.tag == other.tag
+            && self.source == other.source
+    }
+
+    fn __hash__(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        (&self.word, &self.lemma, self.tag, self.source).hash(&mut hasher);
+        hasher.finish()
+    }
+
+    fn __copy__(slf: Bound<'_, Self>) -> Bound<'_, Self> {
+        slf
+    }
+
+    fn __deepcopy__<'py>(slf: Bound<'py, Self>, _memo: &Bound<'py, PyAny>) -> Bound<'py, Self> {
+        slf
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn __reduce__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(
+        Bound<'py, PyAny>,
+        (
+            String,
+            String,
+            Bound<'py, PyString>,
+            Bound<'py, PyString>,
+            f64,
+            Bound<'py, PyString>,
+        ),
+    )> {
+        let restore = RESTORE_ANALYSIS.get_or_try_init(py, || {
+            PyResult::Ok(
+                py.import("enmorph._enmorph")?
+                    .getattr("_analysis")?
+                    .unbind(),
+            )
+        })?;
+        // Interned strings are one object for all the analyses of a list: pickle writes them once
+        Ok((
+            restore.bind(py).clone(),
+            (
+                self.word.clone(),
+                self.lemma.clone(),
+                PyString::intern(py, &self.tag.pos),
+                PyString::intern(py, &self.tag.feats),
+                self.prob,
+                PyString::intern(py, self.source),
+            ),
+        ))
+    }
+}
+
+/// Restores an analysis from pickle
+#[pyfunction]
+fn _analysis(
+    py: Python<'_>,
+    word: String,
+    lemma: String,
+    pos: String,
+    feats: String,
+    prob: f64,
+    source: &str,
+) -> PyResult<Py<Analysis>> {
+    let source = match source {
+        "dictionary" => enmorph::Source::Dictionary.as_str(),
+        _ => {
+            return Err(PyValueError::new_err(format!(
+                "Unknown source of an analysis: {source}"
+            )));
+        }
+    };
+    untracked(
+        py,
+        Analysis {
+            word,
+            lemma,
+            prob,
+            source,
+            tag: interned(Tag { pos, feats }),
+        },
+    )
+}
+
+/// Morphological analyzer of English
+///
+/// Description:
+///     Finds the analyses of a word form in the dictionary, the most probable first. Case does not
+///     matter, and a word is found as written otherwise: "cafe" is not "café". A word that the
+///     dictionary does not have has no analyses. The dictionary is loaded once when the analyzer
+///     is created; an analyzer can be used from several threads, and pickle loads it again from the
+///     same file
+///
+/// Arguments:
+///     path (str | os.PathLike | None): Path to a dictionary file; by default the dictionary of the
+///         package
+///     verify (bool): Check the whole dictionary, for a file of a source that is not trusted: a
+///         deliberately crafted file with a right checksum may otherwise make the analysis fail
+///
+/// Raises:
+///     FileNotFoundError: If there is no dictionary file
+///     OSError: If the dictionary file cannot be read or is not a file
+///     ValueError: If the file is no dictionary of enMorph or is damaged, or the path has a NUL
+///         character
+///     TypeError: If the path is neither a string nor os.PathLike, or verify is not a bool
+///
+/// Example:
+///     >>> from enmorph import Analyzer
+///     >>> morph = Analyzer()
+///     >>> sorted({analysis.lemma for analysis in morph.analyze("geese")})
+///     ['goose']
+#[pyclass(frozen, module = "enmorph")]
+struct Analyzer {
+    dictionary: enmorph::Dictionary,
+    /// The tag of every number of the dictionary
+    tags: Vec<&'static Tag>,
+    path: PathBuf,
+    verified: bool,
+}
+
+#[pymethods]
+impl Analyzer {
+    #[new]
+    #[pyo3(signature = (path=None, *, verify=false))]
+    fn new(py: Python<'_>, path: Option<PathBuf>, verify: bool) -> PyResult<Self> {
+        let path = match path {
+            Some(path) => std::path::absolute(&path).unwrap_or(path),
+            None => default_path(py)?,
+        };
+        if path.as_os_str().as_encoded_bytes().contains(&0) {
+            return Err(PyValueError::new_err(
+                "The path to the dictionary has a NUL character",
+            ));
+        }
+        // Opening a pipe or a device would wait for its writer
+        if std::fs::metadata(&path).is_ok_and(|meta| !meta.is_file() && !meta.is_dir()) {
+            return Err(PyOSError::new_err((
+                EINVAL,
+                "The path to the dictionary is not a file",
+                path.display().to_string(),
+            )));
+        }
+        let dictionary = py
+            .detach(|| {
+                let dictionary = enmorph::Dictionary::open(&path)?;
+                if verify {
+                    dictionary.verify()?;
+                }
+                Ok(dictionary)
+            })
+            .map_err(|err| load_error(&path, err))?;
+        let tags = dictionary
+            .ud_tags()
+            .map(|tag| {
+                interned(Tag {
+                    pos: tag.pos().to_owned(),
+                    feats: tag.feats_string(),
+                })
+            })
+            .collect();
+        Ok(Analyzer {
+            dictionary,
+            tags,
+            path,
+            verified: verify,
+        })
+    }
+
+    /// Path to the dictionary file
+    #[getter]
+    fn path(&self) -> PathBuf {
+        self.path.clone()
+    }
+
+    /// Description of the dictionary
+    ///
+    /// Description:
+    ///     The source of the dictionary and its snapshot with its SHA-256, the license, the release
+    ///     of Universal Dependencies and the treebanks of the counts of analyses with their
+    ///     licenses, as far as the dictionary describes them, and always the number of word forms
+    ///     and the checksum of the file
+    ///
+    /// Returns:
+    ///     dict: The keys source, snapshot, sha256, license, ud_release, treebanks, word_forms and
+    ///     checksum; every access returns a new dict
+    ///
+    /// Example:
+    ///     >>> from enmorph import Analyzer
+    ///     >>> info = Analyzer().dictionary_info
+    ///     >>> info["source"], info["license"], sorted(info["treebanks"])
+    ///     ('Wiktionary', 'CC BY-SA 4.0', ['UD_English-EWT'])
+    #[getter]
+    fn dictionary_info<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let info = PyDict::new(py);
+        // The description is JSON of the builder; another one has none of these keys
+        let meta = py
+            .import(intern!(py, "json"))?
+            .call_method1(intern!(py, "loads"), (self.dictionary.meta(),));
+        // Only values of the types that the description promises are given
+        let text = |value: &Bound<'_, PyAny>| value.is_instance_of::<PyString>();
+        if let Ok(meta) = &meta
+            && let Ok(meta) = meta.cast::<PyDict>()
+        {
+            for key in ["source", "snapshot", "sha256", "license"] {
+                if let Some(value) = meta.get_item(key)?
+                    && text(&value)
+                {
+                    info.set_item(key, value)?;
+                }
+            }
+            if let Some(counts) = meta.get_item("counts")?
+                && let Ok(counts) = counts.cast::<PyDict>()
+            {
+                if let Some(release) = counts.get_item("release")?
+                    && text(&release)
+                {
+                    info.set_item("ud_release", release)?;
+                }
+                if let Some(treebanks) = counts.get_item("treebanks")?
+                    && let Ok(treebanks) = treebanks.cast::<PyDict>()
+                    && (treebanks.iter()).all(|(name, license)| text(&name) && text(&license))
+                {
+                    info.set_item("treebanks", treebanks)?;
+                }
+            }
+        }
+        info.set_item("word_forms", self.dictionary.len())?;
+        info.set_item("checksum", self.dictionary.checksum())?;
+        Ok(info)
+    }
+
+    /// Analyses of a word form
+    ///
+    /// Arguments:
+    ///     word (str): The word form
+    ///
+    /// Returns:
+    ///     list[Analysis]: The analyses, the most probable first; empty for a word that the
+    ///     dictionary does not have
+    ///
+    /// Raises:
+    ///     TypeError: If the word is not a string
+    ///
+    /// Example:
+    ///     >>> from enmorph import Analyzer
+    ///     >>> morph = Analyzer()
+    ///     >>> [(analysis.lemma, analysis.pos) for analysis in morph.analyze("walks")]
+    ///     [('walk', 'VERB'), ('walk', 'NOUN'), ('Walks', 'PROPN')]
+    ///     >>> morph.analyze("qzxw")
+    ///     []
+    fn analyze(&self, py: Python<'_>, word: &Bound<'_, PyAny>) -> PyResult<Vec<Py<Analysis>>> {
+        let word = text(word)?;
+        self.convert(py, self.dictionary.analyze(&word))
+    }
+
+    /// Analyses of a list of word forms
+    ///
+    /// Description:
+    ///     The same as analyze for every word form. The analyses are Python objects, so threads
+    ///     speed it up little; lemmatize releases the GIL
+    ///
+    /// Arguments:
+    ///     words (Iterable[str]): The word forms
+    ///
+    /// Returns:
+    ///     list[list[Analysis]]: The analyses of every word form
+    ///
+    /// Raises:
+    ///     TypeError: If a string or bytes are given instead of a collection of words, or a word is
+    ///         not a string
+    ///
+    /// Example:
+    ///     >>> from enmorph import Analyzer
+    ///     >>> analyses = Analyzer().analyze_many(["geese", "qzxw"])
+    ///     >>> [analysis.lemma for analysis in analyses[0]], analyses[1]
+    ///     (['goose'], [])
+    fn analyze_many<'py>(
+        &self,
+        py: Python<'py>,
+        words: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let mut words = Words::new(words)?;
+        let result = PyList::empty(py);
+        while words.next_chunk()? {
+            let analyses = py.detach(|| {
+                (words.texts.iter())
+                    .map(|word| self.dictionary.analyze(word))
+                    .collect::<Vec<_>>()
+            });
+            for analyses in analyses {
+                let list = PyList::new(py, self.convert(py, analyses)?)?;
+                // A list of analyses refers to no tracked object, and a list per word would make
+                // the collector go over all of them again and again
+                // SAFETY: the pointer is a live list, a type with `Py_TPFLAGS_HAVE_GC`, which may be
+                // untracked at any time; its deallocation untracks it again safely
+                unsafe { pyo3::ffi::PyObject_GC_UnTrack(list.as_ptr().cast()) };
+                result.append(list)?;
+            }
+            py.check_signals()?;
+        }
+        Ok(result)
+    }
+
+    /// Lemmas of a list of word forms
+    ///
+    /// Description:
+    ///     The lemma of the first analysis; a word without analyses comes back in lower case. The
+    ///     analysis goes without the GIL
+    ///
+    /// Arguments:
+    ///     words (Iterable[str]): The word forms
+    ///
+    /// Returns:
+    ///     list[str]: The lemmas
+    ///
+    /// Raises:
+    ///     TypeError: If a string or bytes are given instead of a collection of words, or a word is
+    ///         not a string
+    ///
+    /// Example:
+    ///     >>> from enmorph import Analyzer
+    ///     >>> Analyzer().lemmatize(["MICE", "went", "Qzxw"])
+    ///     ['mouse', 'go', 'qzxw']
+    fn lemmatize<'py>(
+        &self,
+        py: Python<'py>,
+        words: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let mut words = Words::new(words)?;
+        // Equal lemmas are one string object: a list of the lemmas of a corpus takes much less memory
+        let mut strings: HashMap<String, Py<PyString>> = HashMap::new();
+        let result = PyList::empty(py);
+        while words.next_chunk()? {
+            let lemmas = py.detach(|| {
+                (words.texts.iter())
+                    .map(|word| {
+                        let analysis = self.dictionary.analyze(word).into_iter().next();
+                        analysis.map(|analysis| analysis.lemma)
+                    })
+                    .collect::<Vec<_>>()
+            });
+            for (number, lemma) in lemmas.into_iter().enumerate() {
+                let lemma = match lemma {
+                    Some(lemma) => lemma,
+                    // A word with lone surrogates comes back with them
+                    None => match words.original(number) {
+                        Some(word) => {
+                            result.append(word.call_method0(intern!(py, "lower"))?)?;
+                            continue;
+                        }
+                        None => words.texts[number].to_lowercase(),
+                    },
+                };
+                let object = match strings.get(&lemma) {
+                    Some(object) => object.clone_ref(py),
+                    None => {
+                        let object = PyString::new(py, &lemma).unbind();
+                        strings.insert(lemma, object.clone_ref(py));
+                        object
+                    }
+                };
+                result.append(object)?;
+            }
+            py.check_signals()?;
+        }
+        Ok(result)
+    }
+
+    /// Whether the dictionary has the word form
+    ///
+    /// Description:
+    ///     Whether analyze finds the word form in the dictionary; case does not matter
+    ///
+    /// Arguments:
+    ///     word (str): The word form
+    ///
+    /// Returns:
+    ///     bool: Whether the dictionary has it
+    ///
+    /// Raises:
+    ///     TypeError: If the word is not a string
+    ///
+    /// Example:
+    ///     >>> from enmorph import Analyzer
+    ///     >>> morph = Analyzer()
+    ///     >>> morph.is_known("Mice"), morph.is_known("qzxw")
+    ///     (True, False)
+    fn is_known(&self, word: &Bound<'_, PyAny>) -> PyResult<bool> {
+        Ok(self.dictionary.is_known(&text(word)?))
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        Ok(format!(
+            "Analyzer(path={})",
+            py_repr(py, &self.path.display().to_string())?
+        ))
+    }
+
+    /// Pickle keeps the path and the check: the dictionary is loaded again from the file
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, (PathBuf, bool))> {
+        let restore = RESTORE_ANALYZER.get_or_try_init(py, || {
+            PyResult::Ok(
+                py.import("enmorph._enmorph")?
+                    .getattr("_analyzer")?
+                    .unbind(),
+            )
+        })?;
+        Ok((restore.bind(py).clone(), (self.path.clone(), self.verified)))
+    }
+}
+
+/// Restores an analyzer from pickle
+#[pyfunction]
+#[pyo3(signature = (path, verify=false))]
+fn _analyzer(py: Python<'_>, path: PathBuf, verify: bool) -> PyResult<Analyzer> {
+    Analyzer::new(py, Some(path), verify)
+}
+
+impl Analyzer {
+    /// Analyses for Python
+    fn convert(
+        &self,
+        py: Python<'_>,
+        analyses: Vec<enmorph::Analysis>,
+    ) -> PyResult<Vec<Py<Analysis>>> {
+        analyses
+            .into_iter()
+            .filter_map(|analysis| {
+                let &tag = self.tags.get(usize::from(analysis.ud))?;
+                Some(Analysis {
+                    word: analysis.word,
+                    lemma: analysis.lemma,
+                    prob: analysis.prob,
+                    source: analysis.source.as_str(),
+                    tag,
+                })
+            })
+            .map(|analysis| untracked(py, analysis))
+            .collect()
+    }
+}
+
+/// An analysis as a Python object that the garbage collector does not track. An analysis refers to
+/// no Python object, so it can close no cycle; tracking hundreds of thousands of them takes much
+/// of the time of `analyze_many`
+fn untracked(py: Python<'_>, analysis: Analysis) -> PyResult<Py<Analysis>> {
+    let object = Py::new(py, analysis)?;
+    let pointer = object.as_ptr();
+    // SAFETY: the pointer is a live object; untracking an object of a type with
+    // `Py_TPFLAGS_HAVE_GC` is allowed at any time, and its deallocation untracks it again safely
+    unsafe {
+        let flags = pyo3::ffi::PyType_GetFlags(pyo3::ffi::Py_TYPE(pointer));
+        if flags & pyo3::ffi::Py_TPFLAGS_HAVE_GC != 0 {
+            pyo3::ffi::PyObject_GC_UnTrack(pointer.cast());
+        }
+    }
+    Ok(object)
+}
 
 /// Version of the crate as PEP 440 writes it: `0.1.0-dev.12` is `0.1.0.dev12`
 fn package_version() -> String {
     env!("CARGO_PKG_VERSION").replace("-dev.", ".dev")
 }
 
+fn py_repr(py: Python<'_>, value: &str) -> PyResult<String> {
+    Ok(PyString::new(py, value).repr()?.to_string())
+}
+
+/// An error of reading a file is an OSError with errno and the file name (Python picks the subclass
+/// by errno), a wrong format is a ValueError
+fn load_error(path: &Path, err: enmorph::Error) -> PyErr {
+    let enmorph::Error::Io(err) = err else {
+        return PyValueError::new_err(format!("{}: {err}", path.display()));
+    };
+    let message = match err.kind() {
+        ErrorKind::NotFound => "No dictionary file".to_owned(),
+        // Windows reports a directory as a lack of access
+        ErrorKind::IsADirectory => "The path to the dictionary is a directory".to_owned(),
+        ErrorKind::PermissionDenied if path.is_dir() => {
+            "The path to the dictionary is a directory".to_owned()
+        }
+        ErrorKind::PermissionDenied => "No access to the dictionary file".to_owned(),
+        _ => err.to_string(),
+    };
+    let filename = path.display().to_string();
+    match err.raw_os_error() {
+        #[cfg(windows)]
+        Some(code) => PyOSError::new_err((0, message, filename, code)),
+        #[cfg(not(windows))]
+        Some(errno) => PyOSError::new_err((errno, message, filename)),
+        None => PyOSError::new_err(format!("{message}: {filename}")),
+    }
+}
+
+fn default_path(py: Python<'_>) -> PyResult<PathBuf> {
+    let init: PathBuf = py.import("enmorph")?.getattr("__file__")?.extract()?;
+    Ok(init.with_file_name("data").join("en.dict"))
+}
+
+/// Words of an iterable, read in chunks: the input is not copied whole
+struct Words<'py> {
+    /// Fused: an iterator that has ended is not asked again, as `sys.stdin` would wait for more
+    iterator: std::iter::Fuse<Bound<'py, PyIterator>>,
+    /// Number of the words read
+    read: usize,
+    /// The words of the chunk
+    texts: Vec<String>,
+    /// Words of the chunk with lone surrogates, by their numbers in it
+    originals: Vec<(usize, Bound<'py, PyString>)>,
+}
+
+impl<'py> Words<'py> {
+    fn new(words: &Bound<'py, PyAny>) -> PyResult<Self> {
+        if words.is_instance_of::<PyString>() {
+            return Err(PyTypeError::new_err(
+                "Expected a collection of words, not a string: pass a list of words",
+            ));
+        }
+        if words.is_instance_of::<PyBytes>() || words.is_instance_of::<PyByteArray>() {
+            return Err(type_error(
+                "Expected a collection of words: pass a list of strings",
+                words,
+            ));
+        }
+        let iterator = words.try_iter().map_err(|err| {
+            if err.is_instance_of::<PyTypeError>(words.py()) {
+                type_error("Expected a collection of words", words)
+            } else {
+                err
+            }
+        })?;
+        Ok(Words {
+            iterator: iterator.fuse(),
+            read: 0,
+            texts: Vec::with_capacity(CHUNK),
+            originals: Vec::new(),
+        })
+    }
+
+    /// Reads the next chunk of words; false at the end
+    fn next_chunk(&mut self) -> PyResult<bool> {
+        self.texts.clear();
+        self.originals.clear();
+        for word in self.iterator.by_ref().take(CHUNK) {
+            let word = word?;
+            if !word.is_instance_of::<PyString>() {
+                return Err(PyTypeError::new_err(format!(
+                    "Every word must be a string: item {} is {}",
+                    self.read,
+                    word.get_type().name()?
+                )));
+            }
+            let word = word.cast_into::<PyString>()?;
+            let (text, replaced) = lossy(&word)?;
+            if replaced {
+                self.originals.push((self.texts.len(), word));
+            }
+            self.texts.push(text);
+            self.read += 1;
+        }
+        Ok(!self.texts.is_empty())
+    }
+
+    /// The word of the chunk with lone surrogates as Python has it
+    fn original(&self, number: usize) -> Option<&Bound<'py, PyString>> {
+        let at = (self.originals)
+            .binary_search_by_key(&number, |&(known, _)| known)
+            .ok()?;
+        Some(&self.originals[at].1)
+    }
+}
+
+/// A Python string as a Rust string, and whether it changed: a lone surrogate (`surrogateescape`,
+/// `os.fsdecode`) is U+FFFD
+fn lossy(word: &Bound<'_, PyString>) -> PyResult<(String, bool)> {
+    if let Ok(text) = word.to_str() {
+        return Ok((text.to_owned(), false));
+    }
+    let encoded = word.call_method1("encode", ("utf-16-le", "surrogatepass"))?;
+    let bytes = encoded.extract::<Vec<u8>>()?;
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| u16::from_le_bytes(pair))
+        .collect();
+    Ok((String::from_utf16_lossy(&units), true))
+}
+
+/// A word as a Rust string; lone surrogates are replaced with U+FFFD
+fn text(word: &Bound<'_, PyAny>) -> PyResult<String> {
+    let Ok(word) = word.cast::<PyString>() else {
+        return Err(type_error("A word must be a string", word));
+    };
+    Ok(lossy(word)?.0)
+}
+
+fn type_error(message: &str, value: &Bound<'_, PyAny>) -> PyErr {
+    let name = value
+        .get_type()
+        .name()
+        .map_or_else(|_| "?".into(), |name| name.to_string());
+    PyTypeError::new_err(format!("{message}, not {name}"))
+}
+
 #[pymodule]
 fn _enmorph(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<Analyzer>()?;
+    m.add_class::<Analysis>()?;
+    m.add_function(wrap_pyfunction!(_analysis, m)?)?;
+    m.add_function(wrap_pyfunction!(_analyzer, m)?)?;
     m.add("__version__", package_version())?;
+    m.add("__all__", ["Analysis", "Analyzer", "__version__"])?;
     Ok(())
 }

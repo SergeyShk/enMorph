@@ -1,3 +1,84 @@
-__all__ = ["__version__"]
+from collections.abc import Iterable
+from os import PathLike
+from pathlib import Path
+from typing import final
+
+from ._types import DictionaryInfo
+
+__all__ = ["Analysis", "Analyzer", "__version__"]
 
 __version__: str
+
+@final
+class Analysis:
+    """Analysis of a word form"""
+
+    @property
+    def word(self) -> str:
+        """The word form as the dictionary spells it, in lower case"""
+
+    @property
+    def lemma(self) -> str:
+        """The lemma in the case of its entry"""
+
+    @property
+    def pos(self) -> str:
+        """The part of speech of Universal Dependencies"""
+
+    @property
+    def feats(self) -> dict[str, str]:
+        """The Universal Dependencies features"""
+
+    @property
+    def prob(self) -> float:
+        """Share of the analysis among the analyses of the word"""
+
+    @property
+    def source(self) -> str:
+        """Where the analysis comes from: "dictionary\""""
+
+    def __copy__(self) -> Analysis: ...
+    def __deepcopy__(self, _memo: object) -> Analysis: ...
+
+def _analysis(
+    word: str,
+    lemma: str,
+    pos: str,
+    feats: str,
+    prob: float,
+    source: str,
+) -> Analysis:
+    """Restores an analysis from pickle"""
+
+def _analyzer(path: str | PathLike[str], verify: bool = False) -> Analyzer:
+    """Restores an analyzer from pickle"""
+
+@final
+class Analyzer:
+    """Morphological analyzer of English"""
+
+    def __new__(
+        cls,
+        path: str | PathLike[str] | None = None,
+        *,
+        verify: bool = False,
+    ) -> Analyzer: ...
+    @property
+    def path(self) -> Path:
+        """Path to the dictionary file"""
+
+    @property
+    def dictionary_info(self) -> DictionaryInfo:
+        """Description of the dictionary"""
+
+    def analyze(self, word: str) -> list[Analysis]:
+        """Analyses of a word form"""
+
+    def analyze_many(self, words: Iterable[str]) -> list[list[Analysis]]:
+        """Analyses of a list of word forms"""
+
+    def lemmatize(self, words: Iterable[str]) -> list[str]:
+        """Lemmas of a list of word forms"""
+
+    def is_known(self, word: str) -> bool:
+        """Whether the dictionary has the word form"""

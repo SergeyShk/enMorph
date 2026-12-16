@@ -1,0 +1,15 @@
+[package]
+name = "enmorph-dict-en"
+description = "English dictionary for the enMorph morphological analyzer, built from Wiktionary and a treebank"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT AND CC-BY-SA-4.0"
+authors.workspace = true
+repository.workspace = true
+homepage = "https://sergeyshk.github.io/enMorph/"
+readme = "README.md"
+keywords = ["english", "dictionary", "morphology", "wiktionary", "nlp"]
+categories = ["text-processing"]
+# The dictionary file is not in git: CI puts it here before publishing
+include = ["build.rs", "src/**", "README.md", "LICENSE.txt", "LICENSE-DICTIONARY.txt", "en.dict"]

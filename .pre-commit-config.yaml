@@ -66,6 +66,6 @@ repos:
         name: cargo test
         stages: [pre-push]
         language: system
-        entry: cargo test -p enmorph --all-features
+        entry: cargo test -p enmorph -p enmorph-dict-en --all-features
         pass_filenames: false
         always_run: true

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/enmorph", "crates/enmorph-py"]
+members = ["crates/enmorph", "crates/enmorph-build", "crates/enmorph-dict-en", "crates/enmorph-py"]
 resolver = "3"
 
 [workspace.package]

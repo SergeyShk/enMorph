@@ -44,9 +44,12 @@ jobs:
       - name: Rustfmt
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          # The workspace turns on the feature build: the module builds the core without it
+          cargo clippy -p enmorph --no-default-features --locked -- -D warnings
       - name: Rustdoc
-        run: cargo doc --no-deps --all-features -p enmorph --locked
+        run: cargo doc --no-deps --all-features -p enmorph -p enmorph-dict-en --locked
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -84,16 +87,49 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install dependencies
         run: uv sync --locked --no-default-groups --group test
+      - name: Cache Wiktionary
+        # The snapshot of Wiktionary from Hugging Face is downloaded once per version of the script
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/wiktionary/raw
+          key: wiktionary-${{ hashFiles('scripts/export_wiktionary.py') }}
+          # On Windows the hash of a script with CRLF differs: any earlier cache fits, the download checks SHA-256
+          restore-keys: wiktionary-
+          enableCrossOsArchive: true
+      - name: Cache treebanks
+        # The training parts of the treebanks from GitHub are downloaded once per version of the script
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/ud/raw
+          key: ud-${{ hashFiles('scripts/export_ud.py') }}
+          # On Windows the hash of a script with CRLF differs: any earlier cache fits, the download checks SHA-256
+          restore-keys: ud-
+          enableCrossOsArchive: true
+      - name: Build dictionary
+        shell: bash
+        run: |
+          uv run --no-sync python scripts/export_wiktionary.py build/wiktionary
+          uv run --no-sync python scripts/export_ud.py build/ud
+          cargo run --release --locked -p enmorph-build -- build/wiktionary build/ud python/enmorph/data/en.dict
+          uv run --no-sync python -c "import hashlib; print(hashlib.sha256(open('python/enmorph/data/en.dict', 'rb').read()).hexdigest())"
+      - name: Check dictionary size
+        # The dictionary goes to crates.io in the archive of the crate enmorph-dict-en, whose limit is
+        # 10 MiB: a pull request changing only the scripts of the dictionary sees it here, not on a release tag
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: |
+          size="$(gzip -9 -c python/enmorph/data/en.dict | wc -c)"
+          echo "en.dict compressed: $size bytes"
+          [ "$size" -lt 10420224 ] || { echo "The compressed dictionary does not fit the crates.io limit of 10 MiB"; exit 1; }
       - name: Run tests
         run: uv run --no-sync pytest --cov enmorph
       - name: Check the stubs
-        # The stubs against the module built for the tests
+        # The stubs against the module built for the tests; the dictionary is not a key of its build
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         run: |
           uv sync --locked --no-default-groups --group test --group lint
           uv run --no-sync python -m mypy.stubtest enmorph
       - name: Run Rust tests
-        run: cargo test -p enmorph --all-features --locked
+        run: cargo test -p enmorph -p enmorph-dict-en -p enmorph-build --all-features --locked
 
   msrv:
     runs-on: ubuntu-latest

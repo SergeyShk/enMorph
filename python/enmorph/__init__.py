@@ -4,11 +4,25 @@
 # Author: Sergey Shkarin <kouki.sergey@gmail.com>
 # URL: <https://github.com/SergeyShk/enMorph>
 
-from ._enmorph import __version__
+from ._enmorph import Analysis, Analyzer, __version__
+
+# typing takes longer to import than the package: the types are imported on first use
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from ._types import DictionaryInfo as DictionaryInfo
+else:
+
+    def __getattr__(name: str) -> object:
+        if name == "DictionaryInfo":
+            from . import _types
+
+            return getattr(_types, name)
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __description__ = """Fast English morphological analyzer written in Rust with a Python API.
 Requires Python 3.11 or newer"""
 __author__ = "Sergey Shkarin"
 __author_email__ = "kouki.sergey@gmail.com"
 
-__all__ = ["__version__"]
+__all__ = ["Analysis", "Analyzer", "DictionaryInfo", "__version__"]
