@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://sergeyshk.github.io/enMorph/
+    about: Installation and use of the analyzer

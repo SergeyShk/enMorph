@@ -1,0 +1,17 @@
+[package]
+name = "enmorph"
+description = "Fast English morphological analyzer: lemmas, Universal Dependencies features and inflection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage = "https://sergeyshk.github.io/enMorph/"
+readme = "README.md"
+keywords = ["morphology", "english", "lemmatization", "inflection", "nlp"]
+categories = ["text-processing"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
