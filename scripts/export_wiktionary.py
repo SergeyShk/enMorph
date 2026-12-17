@@ -8,11 +8,14 @@ Description:
     Dependencies (`conventions.py`); the builder joins the rows of one lemma and part of speech
     into a lexeme. The lemma keeps the case of its entry (`American`, `I`), the form is in lower
     case. The kind is `variant` for a word that spells another one (`sympathise` of
-    `sympathize`) or a rare form, `old` for an archaic, obsolete, dated or nonstandard form
-    (`spake`, `runneth`) and `_` for a main form; the place is the number of the row in the
-    table of its lexeme, the headword first, `_` for a row that only another entry gives. The
-    spellings of a region link lemmas of one part of speech both ways (`colour` and `color`) in
-    rows "lemma, part of speech, lemma" in lower case. Only the standard library is needed.
+    `sympathize`), a rare form, a misspelling, an abbreviation or a contraction (`'m`) and a
+    form that no table gives beside one that a table gives (`gooses` beside `geese`), `old` for
+    an archaic, obsolete, dated or nonstandard form or one of a region that is no national
+    standard (`spake`, `runneth`, `getten`) and `_` for a main form; the place is the number of
+    the row in the table of its lexeme, the headword first, `_` for a row that only another
+    entry gives. The spellings of a region link lemmas of one part of speech both ways (`colour`
+    and `color`) in rows "lemma, part of speech, lemma" in lower case. Only the standard library
+    is needed.
 
 Example:
     uv run python scripts/export_wiktionary.py target/wiktionary
@@ -36,7 +39,7 @@ from typing import Any
 import conventions
 
 Entry = dict[str, Any]
-SourceRow = tuple[str, str, str, str, str, int | None]
+SourceRow = tuple[str, str, str, str, str, int | None, str | None]
 
 LICENSE = "CC BY-SA 4.0"
 # The dump of en.wiktionary.org extracted by wiktextract on 2026-10-30 (kaikki.org)
@@ -140,6 +143,11 @@ WORD_SIGNS = {".", "-", "'"}
 MAX_WORD = 64
 # More rows than a table of an entry has: the places of the rows of further etymologies follow
 TABLE_ROWS = 10_000
+# Archaic forms that the table of `be` gives without tags
+ARCHAIC = {("be", "VERB", "art"), ("be", "VERB", "'rt")}
+# Forms that go first in their cells, though the page gives them after a rarer homonym of
+# another etymology: `stuck` of `stick` (to adhere), not `sticked` (to furnish with sticks)
+FIRST = {("ring", "VERB", "rang"), ("ring", "VERB", "rung"), ("stick", "VERB", "stuck")}
 ORDINAL = "English ordinal numbers"
 FRACTIONAL = "English fractional numbers"
 
@@ -366,6 +374,23 @@ def kind_of(tags: set[str], kind: str = "_") -> str:
     return "variant" if tags & RARE and kind == "_" else kind
 
 
+def form_kind(tags: set[str], kind: str = "_") -> str:
+    """
+    Kind of a form of a table or a sense with `form_of` by its tags
+
+    Arguments:
+        tags (set[str]): Tags of the row or the sense
+        kind (str): Kind of the form without such tags
+
+    Returns:
+        str: `old` for an older or nonstandard form and for a form of a region that is no
+        national standard (`getten`, Geordie), `variant` for a rare one, else `kind`
+    """
+    if any(tag[:1].isupper() and tag not in REGIONS for tag in tags):
+        return "old"
+    return kind_of(tags, kind)
+
+
 def is_table_row(tags: set[str]) -> bool:
     """
     Whether a row of the table of an entry is a form of its paradigm
@@ -430,8 +455,9 @@ def entry_rows(
         A sense with `form_of` and the tags of a form gives the word as that form of its lemma
         (`ran` of `run`); a sense with `alt_of` makes the word a lemma that spells another word
         (`sympathise` of `sympathize`), any other sense a lemma of its own. The forms of the
-        table belong to an entry with a sense of either kind, of the kind of its senses. A modal
-        verb is left out (`is_modal`), misspellings too
+        table belong to an entry with a sense of either kind, of the kind of its senses, though
+        archaic senses leave the words of a table without tags in use (`consist`). A modal verb
+        is left out (`is_modal`), misspellings too
 
     Arguments:
         entry (Entry): Entry of the snapshot
@@ -441,6 +467,7 @@ def entry_rows(
 
     Returns:
         Iterator[SourceRow]: Lemma, part of speech, form, features, kind, place in the table
+        and, for a row of the table, its kind by its own tags (`form_kind`)
     """
     word, pos = clean(entry["word"]), PARTS_OF_SPEECH.get(entry["pos"])
     if word is None or pos is None or (pos == "VERB" and is_modal(entry, modals)):
@@ -448,9 +475,17 @@ def entry_rows(
     form, start = word.lower(), etymology * TABLE_ROWS
     ordinal = "Ord" if form in ordinals else None
     forms = [(name, set(tags)) for name, tags in entry["forms"]]
+    # A table may repeat a suppletive form without the tag (`able` of `can`)
+    suppletive = {name for name, tags in forms if "suppletive" in tags}
+    table = [
+        (place, inflected.lower(), tags)
+        for place, (name, tags) in enumerate(forms, start=start + 1)
+        if (inflected := clean(name)) and name not in suppletive and is_table_row(tags)
+    ]
     # A verb with a conjugation table has its base form in rows of the table
     conjugated = any("infinitive" in tags for _, tags in forms)
     kinds = set()
+    headwords: dict[str, str] = {}
     for sense in entry["senses"]:
         tags = set(sense["tags"])
         if "misspelling" in tags:
@@ -459,7 +494,7 @@ def entry_rows(
         if cells:
             for lemma in form_of_lemmas(sense["form_of"]):
                 for feats in cells:
-                    yield lemma, pos, form, feats, kind_of(tags), None
+                    yield lemma, pos, form, feats, form_kind(tags), None, None
             continue
         kind = kind_of(tags, "variant" if sense["alt_of"] else "_")
         kinds.add(kind)
@@ -469,20 +504,40 @@ def entry_rows(
         fraction = FRACTIONAL in sense.get("categories", ()) and (pos == "NOUN" or not ordinal)
         numeral = "Frac" if fraction else ordinal
         for feats in lemma_features(pos, word, tags, numeral):
-            yield word, pos, form, feats, kind, start
+            headwords[feats] = better(kind, headwords.get(feats, kind))
     if not kinds:
         return
     lexeme = "_" if "_" in kinds else "variant" if "variant" in kinds else "old"
-    # A table may repeat a suppletive form without the tag (`able` of `can`)
-    suppletive = {name for name, tags in forms if "suppletive" in tags}
-    for place, (name, tags) in enumerate(forms, start=start + 1):
-        inflected = clean(name)
-        if inflected is None or name in suppletive or not is_table_row(tags):
-            continue
+    # Archaic senses leave the word of a table without tags in use (`consist`)
+    old = "_" if any(form_kind(tags) == "_" for _, _, tags in table) else "old"
+    for feats, kind in headwords.items():
+        yield word, pos, form, feats, old if kind == "old" else kind, start, None
+    lexeme = old if lexeme == "old" else lexeme
+    for place, inflected, tags in table:
+        kind, listed = form_kind(tags, lexeme), form_kind(tags)
         if pos == "NUM" and "plural" in tags:
-            yield word, "NOUN", inflected.lower(), "Number=Plur", kind_of(tags, lexeme), place
+            yield word, "NOUN", inflected, "Number=Plur", kind, place, listed
         for feats in features(pos, tags):
-            yield word, pos, inflected.lower(), feats, kind_of(tags, lexeme), place
+            yield word, pos, inflected, feats, kind, place, listed
+
+
+def periphrastic(entry: Entry) -> Iterator[tuple[str, str, str]]:
+    """
+    Degrees that the table of an entry gives as a phrase (`more excellent`)
+
+    Arguments:
+        entry (Entry): Entry of the snapshot
+
+    Returns:
+        Iterator[tuple[str, str, str]]: Lemma, part of speech and features of the degrees
+    """
+    word, pos = clean(entry["word"]), PARTS_OF_SPEECH.get(entry["pos"])
+    if word is None or pos not in ("ADJ", "ADV"):
+        return
+    for name, tags in entry["forms"]:
+        if " " in name and is_table_row(set(tags)):
+            for feats in features(pos, set(tags)):
+                yield word, pos, feats
 
 
 def regional(tags: Iterable[str]) -> bool:
@@ -587,6 +642,11 @@ def rows(
     """
     Rows of the snapshot with their kinds and their places in the tables of their lexemes
 
+    Description:
+        A row takes the best kind of its sources, though a form that the tables of its lexeme
+        give only with tags (in any features) is no better than the tables give it, and a form
+        of a degree that the tables give only as a phrase is old
+
     Arguments:
         source (Callable[[], Iterable[Entry]]): The entries of a snapshot, read twice
         table (set[conventions.Row]): Rows of the table of closed classes
@@ -599,13 +659,17 @@ def rows(
     modals = conventions.modals(table)
     kinds: dict[conventions.Row, str] = {}
     places: dict[conventions.Row, int] = {}
+    listed: dict[tuple[str, str, str], str] = {}
+    phrases: set[tuple[str, str, str]] = set()
     # Entries of one headword go in the order of their etymologies, the main one first
     etymologies: dict[tuple[str, str], int] = {}
     for entry in source():
         headword = (entry["word"], entry["pos"])
         etymology = etymologies.get(headword, 0)
         etymologies[headword] = etymology + 1
-        for lemma, pos, form, feats, kind, place in entry_rows(entry, modals, ordinals, etymology):
+        for lemma, pos, form, feats, kind, place, tagged in entry_rows(
+            entry, modals, ordinals, etymology
+        ):
             # A letter has no forms and is no form: `as` is no plural of `a` in the treebank, `i`
             # of `wheelstanding` is an error of a table
             if min(len(lemma), len(form)) == 1 and form != lemma.lower():
@@ -614,6 +678,18 @@ def rows(
             kinds[row] = better(kind, kinds.get(row, kind))
             if place is not None:
                 places[row] = min(place, places.get(row, place))
+            if tagged is not None:
+                listed[row[:3]] = better(tagged, listed.get(row[:3], tagged))
+        phrases.update(periphrastic(entry))
+    phrases -= {(lemma, pos, feats) for lemma, pos, _, feats in places}
+    for row, kind in kinds.items():
+        # The tables tell the kind of a form better than its own entry: `childer` is archaic and
+        # dialectal in the table of `child`, a plural of Ireland in its entry
+        if row[2] != row[0].lower() and row[:3] in listed:
+            kinds[row] = max(kind, listed[row[:3]], key=["_", "variant", "old"].index)
+        # A degree that the tables give only as a phrase has no word: `excellenter` of `excellent`
+        if row[:3] in ARCHAIC or (row[0], row[1], row[3]) in phrases:
+            kinds[row] = "old"
     return kinds, places
 
 
@@ -627,12 +703,34 @@ def rank(row: conventions.Row, places: dict[conventions.Row, int]) -> str:
 
     Returns:
         str: The place, `_` for a row that no table of its lexeme has; an auxiliary has the
-        place of its verb and a name of a noun the place of the noun
+        place of its verb and a name of a noun the place of the noun, a form of `FIRST` the
+        first place
     """
     lemma, pos, form, feats = row
+    if (lemma, pos, form) in FIRST:
+        return "0"
     source = {"AUX": "VERB", "PROPN": "NOUN"}.get(pos, pos)
     place = places.get(row, places.get((lemma, source, form, feats)))
     return "_" if place is None else str(place)
+
+
+def unlisted(kinds: dict[conventions.Row, str], ranks: dict[conventions.Row, str]) -> None:
+    """
+    Main forms that no table gives beside those that a table gives become variants: `gooses`
+    beside `geese`, `iz` beside `is`
+
+    Arguments:
+        kinds (dict[conventions.Row, str]): The rows and their kinds, changed in place
+        ranks (dict[conventions.Row, str]): Places of the rows (`rank`)
+    """
+    listed = {
+        (row[0], row[1], row[3])
+        for row, kind in kinds.items()
+        if kind == "_" and ranks[row] != "_"
+    }
+    for row, kind in kinds.items():
+        if kind == "_" and ranks[row] == "_" and (row[0], row[1], row[3]) in listed:
+            kinds[row] = "variant"
 
 
 def export(output: Path, snapshot: Path | None = None) -> int:
@@ -660,11 +758,11 @@ def export(output: Path, snapshot: Path | None = None) -> int:
     table = conventions.closed_classes()
     kinds, places = rows(lambda: snapshot_entries(path), table)
     kinds = conventions.apply(kinds, table)
+    ranks = {row: rank(row, places) for row in kinds}
+    unlisted(kinds, ranks)
     output.mkdir(parents=True, exist_ok=True)
     with (output / "lexemes.tsv").open("w", encoding="utf-8", newline="\n") as out:
-        out.writelines(
-            "\t".join((*row, kinds[row], rank(row, places))) + "\n" for row in sorted(kinds)
-        )
+        out.writelines("\t".join((*row, kinds[row], ranks[row])) + "\n" for row in sorted(kinds))
     with (output / "variants.tsv").open("w", encoding="utf-8", newline="\n") as out:
         out.writelines(
             "\t".join(link) + "\n" for link in sorted(spellings(snapshot_entries(path)))

@@ -1,5 +1,6 @@
 """
-Check of the installed package before publishing: analysis, lemmas, pickle and the dictionary
+Check of the installed package before publishing: analysis, lemmas, inflection, pickle and the
+dictionary
 
 Run as `python scripts/smoke.py [version]`; from the `scripts` directory the package is the installed
 one, not the sources of the repository.
@@ -19,6 +20,7 @@ assert analysis.feats == {"Number": "Plur"}, analysis
 assert morph.is_known("children")
 assert morph.lemmatize(["Went", "qzxw", "Sept."]) == ["go", "qzxw", "September"]
 assert pickle.loads(pickle.dumps(analysis)) == analysis
+assert pickle.loads(pickle.dumps(analysis)).inflect(Number="Sing") == "goose"
 assert pickle.loads(pickle.dumps(morph)).analyze("geese") == morph.analyze("geese")
 assert morph.dictionary_info["source"] == "Wiktionary", morph.dictionary_info
 assert "site-packages" in enmorph.__file__, enmorph.__file__

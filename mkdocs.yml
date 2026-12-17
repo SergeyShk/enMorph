@@ -10,6 +10,7 @@ nav:
       - Authors: authors.md
     - Analyzer: analyzer.md
     - Word analysis: analysis.md
+    - Inflection: inflection.md
 
 theme:
   name: material

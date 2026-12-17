@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
@@ -46,6 +47,18 @@ pub struct Entry {
     pub form: u16,
 }
 
+impl Entry {
+    /// A form of a table by the numbers that an analysis of the same dictionary had
+    pub fn new(table: u16, form: u16) -> Self {
+        Entry { table, form }
+    }
+}
+
+/// Parts of speech whose forms without a gender or a number agree with any
+const NOMINAL: [&str; 6] = ["NOUN", "PROPN", "ADJ", "DET", "PRON", "NUM"];
+/// Features of the agreement of `NOMINAL`
+const AGREEMENT: [&str; 2] = ["Gender", "Number"];
+
 /// Analysis of a word form
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -65,6 +78,29 @@ pub struct Analysis {
     pub source: Source,
     /// The form of the inflection table; none for an analysis of the rules
     pub entry: Option<Entry>,
+}
+
+impl Analysis {
+    /// An analysis from its fields, as `Dictionary::analyze` gave them: for an analysis kept apart
+    /// from the dictionary, whose forms are then asked for. `ud` and `entry` are numbers of the
+    /// dictionary that gave the analysis and are valid only for it
+    pub fn new(
+        word: String,
+        lemma: String,
+        ud: u16,
+        prob: f64,
+        source: Source,
+        entry: Option<Entry>,
+    ) -> Self {
+        Analysis {
+            word,
+            lemma,
+            ud,
+            prob,
+            source,
+            entry,
+        }
+    }
 }
 
 /// Dictionary of word forms
@@ -309,6 +345,166 @@ impl Dictionary {
         })
     }
 
+    /// Forms of the lexeme of an analysis in the order of its table: the lemma, the main forms by
+    /// their features, then the variants; the probability of each is one. An analysis of the rules
+    /// is its only form; an analysis whose table the dictionary does not have has none
+    pub fn forms(&self, analysis: &Analysis) -> Vec<Analysis> {
+        let Some(entry) = analysis.entry else {
+            return vec![Analysis {
+                prob: 1.0,
+                ..analysis.clone()
+            }];
+        };
+        let Some(lexeme) = self.lexeme(entry, &analysis.word) else {
+            return Vec::new();
+        };
+        (0..lexeme.cells.len())
+            .filter(|&form| lexeme.cells[form] & LEMMA_ONLY == 0)
+            .filter_map(|form| self.form(&lexeme, form))
+            .collect()
+    }
+
+    /// The form of the lexeme of an analysis with the features `feats` ("name", "value"): of the
+    /// forms that have them, the one that keeps most of the other features of the analysis, then
+    /// changes fewest of them, has fewest features more and, for a noun, a name, an adjective, a
+    /// determiner, a pronoun or a numeral, lacks no gender or number of the analysis, then a
+    /// variant only for a variant and an old form only for an old one, unless a main form of such a
+    /// nominal is closer in spelling, then a form of the tag of the analysis, then the first in the
+    /// table; of the forms with equal features, the closest in spelling to the analysis if it has
+    /// such forms too. Old forms alone give nothing to a form that is not old. An infinitive and a
+    /// gerund asked for features they have not become finite forms: `walk` with `Tense=Past` is
+    /// `walked`. A form of such a nominal without a gender or a number takes any, though a form
+    /// that has it goes first. A value of a form may list several (`Case=Acc,Nom`): any of them
+    /// matches, and a plurale tantum (`Number=Ptan`) is plural. An analysis of the rules gives
+    /// itself if it has the features or, as a nominal, lacks the gender or number
+    pub fn inflect(&self, analysis: &Analysis, feats: &[(&str, &str)]) -> Option<Analysis> {
+        let own_tag = self.ud.get(analysis.ud)?;
+        let Some(entry) = analysis.entry else {
+            return fits(own_tag, feats).then(|| Analysis {
+                prob: 1.0,
+                ..analysis.clone()
+            });
+        };
+        let lexeme = self.lexeme(entry, &analysis.word)?;
+        let own_form = usize::from(entry.form);
+        let own = *lexeme.cells.get(own_form)?;
+        let cell = |form: usize| lexeme.cells[form];
+        let mut wanted: Vec<(&str, &str)> = own_tag.feats().collect();
+        let mut want = |name, value| match wanted.iter_mut().find(|(known, _)| *known == name) {
+            Some(feat) => feat.1 = value,
+            None => wanted.push((name, value)),
+        };
+        if matches!(own_tag.feat("VerbForm"), Some("Inf" | "Ger"))
+            && feats.iter().all(|&(name, _)| name != "VerbForm")
+            && (feats.iter()).any(|&(name, value)| !has(name, own_tag.feat(name), value))
+        {
+            want("VerbForm", "Fin");
+        }
+        for &(name, value) in feats {
+            want(name, value);
+        }
+        // The forms of a table share the stem: their spellings differ in the suffixes
+        let suffix = |form: usize| {
+            (lexeme.paradigm.get(form))
+                .and_then(|&suffix| self.suffixes.get(suffix as usize))
+                .unwrap_or_default()
+        };
+        let common_prefix = |form: usize| {
+            (suffix(own_form).chars().zip(suffix(form).chars()))
+                .take_while(|(a, b)| a == b)
+                .count()
+        };
+        // Of the forms of one tag the closest in spelling to the analysis, if its own tag has
+        // several: `traveled` and `travelled` give `traveling` and `travelling`
+        let several = (0..lexeme.cells.len())
+            .filter(|&form| cell(form) == own)
+            .count()
+            > 1;
+        let closeness = |form: usize| if several { common_prefix(form) } else { 0 };
+        // Forms of one tag are one group in the place of its first form
+        let group = |form: usize| {
+            (0..lexeme.cells.len())
+                .position(|other| cell(other) == cell(form))
+                .unwrap_or(form)
+        };
+        let candidates = (0..lexeme.cells.len())
+            .filter(|&form| cell(form) & LEMMA_ONLY == 0)
+            .filter_map(|form| {
+                let tag = self.ud.get((cell(form) & UD_BITS) as u16)?;
+                if !fits(tag, feats) {
+                    return None;
+                }
+                let nominal = NOMINAL.contains(&tag.pos());
+                // A form with another value of a kept feature is worse than one without it; of
+                // equally fitting nominals the one with the gender and number of the analysis
+                let (mut contradicted, mut missed, mut absent) = (0, 0, 0);
+                for &(name, value) in &wanted {
+                    match tag.feat(name) {
+                        Some(known) if has(name, Some(known), value) => {}
+                        // A value of several parts shares one: `Acc` of `Acc,Nom`
+                        Some(known) if shares_part(known, value) => missed += 1,
+                        Some(_) => {
+                            contradicted += 1;
+                            missed += 1;
+                        }
+                        None => {
+                            missed += 1;
+                            if nominal && AGREEMENT.contains(&name) && own_tag.feat(name).is_some()
+                            {
+                                absent += 1;
+                            }
+                        }
+                    }
+                }
+                // A form with a feature more is another word: `m` with `Typo=Yes` is not `am`; the
+                // gender and number of a nominal are its agreement
+                let extra = (tag.feats())
+                    .filter(|&(name, _)| !(nominal && AGREEMENT.contains(&name)))
+                    .filter(|&(name, _)| wanted.iter().all(|&(known, _)| known != name))
+                    .count();
+                let key = (
+                    missed,
+                    contradicted,
+                    extra,
+                    absent,
+                    variety(cell(form), own),
+                    cell(form) != own,
+                    group(form),
+                    Reverse(closeness(form)),
+                    form != own_form,
+                    form,
+                );
+                Some((key, form))
+            });
+        // The best form and the best main form for a variant
+        let (mut best, mut main) = (None, None);
+        for candidate in candidates {
+            if candidate.0.4 == MAIN_FORM && main.is_none_or(|known| candidate < known) {
+                main = Some(candidate);
+            }
+            if best.is_none_or(|known| candidate < known) {
+                best = Some(candidate);
+            }
+        }
+        let (key, mut best) = best?;
+        // A nominal variant takes a main form closer in spelling than its variants; a verb keeps
+        // its variety
+        if let Some((main_key, main)) = main
+            && own & VARIANT != 0
+            && NOMINAL.contains(&own_tag.pos())
+            && key.4 == SAME_KIND
+            && (main_key.0, main_key.1, main_key.2, main_key.3) == (key.0, key.1, key.2, key.3)
+            && common_prefix(main) > common_prefix(best)
+        {
+            best = main;
+        }
+        // Old forms alone are no forms of a word in use: `beautiful` has no `beautifuller`
+        if cell(best) & OLD != 0 && own & OLD == 0 {
+            return None;
+        }
+        self.form(&lexeme, best)
+    }
+
     /// Lexeme of the word form `word`, the form `entry` of a table
     fn lexeme<'a>(&'a self, entry: Entry, word: &'a str) -> Option<Lexeme<'a>> {
         let start = *self.table_offsets.get(usize::from(entry.table))? as usize;
@@ -319,9 +515,25 @@ impl Dictionary {
             .suffixes
             .get(*paradigm.get(usize::from(entry.form))? as usize)?;
         Some(Lexeme {
+            table: entry.table,
             stem: word.strip_suffix(suffix)?,
             paradigm,
             cells,
+        })
+    }
+
+    /// Analysis of a form of a lexeme
+    fn form(&self, lexeme: &Lexeme, form: usize) -> Option<Analysis> {
+        Some(Analysis {
+            word: lexeme.spell(&self.suffixes, form)?,
+            lemma: lexeme.lemma(&self.suffixes)?,
+            ud: lexeme.ud(form)?,
+            prob: 1.0,
+            source: Source::Dictionary,
+            entry: Some(Entry {
+                table: lexeme.table,
+                form: u16::try_from(form).ok()?,
+            }),
         })
     }
 
@@ -467,6 +679,7 @@ impl Dictionary {
 
 /// Forms of an inflection table with the stem of a word form
 struct Lexeme<'a> {
+    table: u16,
     stem: &'a str,
     /// Numbers of the suffixes of the forms
     paradigm: &'a [u32],
@@ -491,6 +704,49 @@ impl Lexeme<'_> {
     fn ud(&self, form: usize) -> Option<u16> {
         Some((*self.cells.get(form)? & UD_BITS) as u16)
     }
+}
+
+/// Kinds of a form of a table for inflection from another one: of the same kind, a main form, a
+/// form of another kind
+const SAME_KIND: u8 = 0;
+const MAIN_FORM: u8 = 1;
+const OTHER_KIND: u8 = 2;
+
+/// Kind of the form `cell` for inflection from the form `own`: a variant and an old form give forms
+/// of their kind, then main ones
+fn variety(cell: u32, own: u32) -> u8 {
+    let kind = |cell: u32| cell & (VARIANT | OLD);
+    if kind(cell) == kind(own) {
+        SAME_KIND
+    } else if kind(cell) == 0 {
+        MAIN_FORM
+    } else {
+        OTHER_KIND
+    }
+}
+
+/// Whether a tag has the features `feats`; a nominal without a gender or a number has any
+fn fits(tag: UdTag<'_>, feats: &[(&str, &str)]) -> bool {
+    let nominal = NOMINAL.contains(&tag.pos());
+    feats.iter().all(|&(name, value)| {
+        let known = tag.feat(name);
+        has(name, known, value) || (nominal && AGREEMENT.contains(&name) && known.is_none())
+    })
+}
+
+/// Whether a value of the feature `name` is `wanted` or lists it: `Acc,Nom` has `Acc`, and a
+/// plurale tantum is plural (`clothes`)
+fn has(name: &str, value: Option<&str>, wanted: &str) -> bool {
+    value.is_some_and(|value| {
+        value == wanted
+            || value.split(',').any(|part| part == wanted)
+            || (name, value, wanted) == ("Number", "Ptan", "Plur")
+    })
+}
+
+/// Whether two values of a feature share a part: `Acc` and `Acc,Nom`
+fn shares_part(value: &str, other: &str) -> bool {
+    (value.split(',')).any(|part| other.split(',').any(|known| known == part))
 }
 
 /// A lemma in lower case in the case that the flags of its form give
@@ -1136,6 +1392,34 @@ mod tests {
     }
 
     #[test]
+    fn a_form_counts_in_all_the_cells_of_its_slot() {
+        let first = "Mood=Ind|Number=Sing|Person=1|Tense=Past|VerbForm=Fin";
+        let participle = "Tense=Past|VerbForm=Part";
+        let mut builder = Builder::new();
+        builder
+            .add_form("stick", "VERB", "stick", "VerbForm=Inf")
+            .unwrap();
+        for form in ["sticked", "stuck"] {
+            for feats in [first, PAST_THIRD, participle] {
+                builder.add_form("stick", "VERB", form, feats).unwrap();
+            }
+        }
+        // Four times in each person: no cell alone tells the forms apart
+        for feats in [first, PAST_THIRD] {
+            builder
+                .set_count("stick", "VERB", "stuck", feats, 4)
+                .unwrap();
+        }
+        let dictionary = Dictionary::from_bytes(&builder.build().unwrap()).unwrap();
+        assert_eq!(
+            table(&dictionary, "stick"),
+            [
+                "stick", "sticked", "stuck", "stuck", "sticked", "stuck", "sticked"
+            ]
+        );
+    }
+
+    #[test]
     fn equal_forms_go_by_their_place_in_the_source() {
         let build = |ranks: &[(&str, u32)]| {
             let mut builder = Builder::new();
@@ -1271,6 +1555,10 @@ mod tests {
         let dictionary = Dictionary::bundled().unwrap();
         assert!(!dictionary.is_empty());
         dictionary.verify().unwrap();
+        let mice = &dictionary.analyze("mice")[0];
+        let mouse = dictionary.inflect(mice, &[("Number", "Sing")]).unwrap();
+        assert_eq!((mouse.word.as_str(), mouse.prob), ("mouse", 1.0));
+        assert!(dictionary.forms(mice).contains(&mouse));
         for tag in dictionary.ud_tags() {
             let names: Vec<String> = tag.feats().map(|(name, _)| name.to_lowercase()).collect();
             assert!(names.is_sorted(), "{}", tag.feats_string());
@@ -1349,10 +1637,443 @@ mod tests {
                     continue;
                 };
                 for &(_, _, form, _) in FORMS {
-                    let _ = dictionary.analyze(form);
+                    for analysis in dictionary.analyze(form) {
+                        let _ = dictionary.forms(&analysis);
+                        let _ = dictionary.inflect(&analysis, &[("Number", "Plur")]);
+                    }
                     let _ = dictionary.is_known(form);
                 }
             }
         }
+    }
+
+    const INFINITIVE: &str = "VerbForm=Inf";
+    const GERUND: &str = "VerbForm=Ger";
+    const PARTICIPLE: &str = "Tense=Past|VerbForm=Part";
+    const PASSIVE: &str = "Tense=Past|VerbForm=Part|Voice=Pass";
+    const FIRST: &str = "Mood=Ind|Number=Sing|Person=1|Tense=Pres|VerbForm=Fin";
+    const PAST_THIRD: &str = "Mood=Ind|Number=Sing|Person=3|Tense=Past|VerbForm=Fin";
+
+    /// A dictionary of the forms "lemma, part of speech, form, features" with the variants and the
+    /// old forms marked
+    fn inflection_dictionary() -> Dictionary {
+        let forms = [
+            ("walk", "VERB", "walk", INFINITIVE),
+            ("walk", "VERB", "walking", GERUND),
+            ("walk", "VERB", "walked", PARTICIPLE),
+            ("walk", "VERB", "walked", PASSIVE),
+            ("walk", "VERB", "walk", FIRST),
+            ("walk", "VERB", "walks", PRESENT),
+            ("walk", "VERB", "walked", PAST_THIRD),
+            ("walk", "VERB", "walkt", PAST_THIRD),
+            ("walk", "VERB", "walk", "Mood=Imp|VerbForm=Fin"),
+            ("travel", "VERB", "travel", INFINITIVE),
+            ("travel", "VERB", "traveled", PAST_THIRD),
+            ("travel", "VERB", "travelled", PAST_THIRD),
+            ("travel", "VERB", "traveling", GERUND),
+            ("travel", "VERB", "travelling", GERUND),
+            ("dream", "VERB", "dream", INFINITIVE),
+            ("dream", "VERB", "dreamed", PAST_THIRD),
+            ("dream", "VERB", "dreamt", PAST_THIRD),
+            ("dream", "VERB", "dreaming", GERUND),
+            ("be", "AUX", "be", INFINITIVE),
+            ("be", "AUX", "am", FIRST),
+            ("be", "AUX", "m", &format!("{FIRST}|Typo=Yes")),
+            ("go", "VERB", "went", PAST),
+            ("goose", "NOUN", "goose", "Number=Sing"),
+            ("goose", "NOUN", "geese", "Number=Plur"),
+            ("cactus", "NOUN", "cactus", "Number=Sing"),
+            ("cactus", "NOUN", "cactuses", "Number=Plur"),
+            ("cactus", "NOUN", "caxtus", "Number=Sing"),
+            ("cactus", "NOUN", "cacti", "Number=Plur"),
+            ("fine", "ADJ", "fine", "Degree=Pos"),
+            ("fine", "ADJ", "finer", "Degree=Cmp"),
+            ("beautiful", "ADJ", "beautiful", "Degree=Pos"),
+            ("beautiful", "ADJ", "beautifuller", "Degree=Cmp"),
+            ("spell", "VERB", "spell", INFINITIVE),
+            ("spell", "VERB", "spelt", PAST_THIRD),
+            ("clothes", "NOUN", "clothes", "Number=Ptan"),
+            ("clothes", "NOUN", "clothesies", "Number=Plur"),
+            ("I", "PRON", "i", NOMINATIVE),
+            ("I", "PRON", "me", ACCUSATIVE),
+            ("I", "PRON", "myself", &format!("{ACCUSATIVE}|Reflex=Yes")),
+            (
+                "it",
+                "PRON",
+                "it",
+                "Case=Acc,Nom|Number=Sing|Person=3|PronType=Prs",
+            ),
+            (
+                "it",
+                "PRON",
+                "its",
+                "Number=Sing|Person=3|Poss=Yes|PronType=Prs",
+            ),
+        ];
+        let mut builder = Builder::new();
+        for (lemma, pos, form, feats) in &forms {
+            builder.add_form(lemma, pos, form, feats).unwrap();
+        }
+        builder
+            .mark_old("walk", "VERB", "walkt", PAST_THIRD)
+            .unwrap();
+        builder
+            .mark_variant("dream", "VERB", "dreamt", PAST_THIRD)
+            .unwrap();
+        builder
+            .mark_old("beautiful", "ADJ", "beautifuller", "Degree=Cmp")
+            .unwrap();
+        builder
+            .mark_variant("spell", "VERB", "spelt", PAST_THIRD)
+            .unwrap();
+        builder
+            .mark_old("clothes", "NOUN", "clothesies", "Number=Plur")
+            .unwrap();
+        for (form, feats) in [("caxtus", "Number=Sing"), ("cacti", "Number=Plur")] {
+            builder.mark_variant("cactus", "NOUN", form, feats).unwrap();
+        }
+        Dictionary::from_bytes(&builder.build().unwrap()).unwrap()
+    }
+
+    /// The analysis of a word with the part of speech and the features
+    fn analysis_of(dictionary: &Dictionary, word: &str, pos: &str, feats: &str) -> Analysis {
+        (dictionary.analyze(word).into_iter())
+            .find(|analysis| {
+                let tag = dictionary.ud_tag(analysis.ud).unwrap();
+                tag.pos() == pos && tag.feats_string() == feats
+            })
+            .unwrap()
+    }
+
+    /// The word of the form of an analysis with the features
+    fn inflected(
+        dictionary: &Dictionary,
+        (word, pos, feats): (&str, &str, &str),
+        wanted: &[(&str, &str)],
+    ) -> Option<String> {
+        let analysis = analysis_of(dictionary, word, pos, feats);
+        Some(dictionary.inflect(&analysis, wanted)?.word)
+    }
+
+    /// The words and the features of the forms of the lexeme of an analysis
+    fn forms_of(dictionary: &Dictionary, analysis: &Analysis) -> Vec<(String, String)> {
+        (dictionary.forms(analysis).into_iter())
+            .map(|form| {
+                let tag = dictionary.ud_tag(form.ud).unwrap();
+                (form.word, tag.feats_string())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn forms_of_a_lexeme() {
+        let dictionary = inflection_dictionary();
+        let walks = analysis_of(&dictionary, "walks", "VERB", PRESENT);
+        let forms = dictionary.forms(&walks);
+        let words: Vec<&str> = forms.iter().map(|form| form.word.as_str()).collect();
+        // The lemma, the main forms by their features, then the variants
+        assert_eq!(
+            words,
+            [
+                "walk", "walking", "walked", "walked", "walk", "walks", "walked", "walk", "walkt"
+            ]
+        );
+        assert!(forms.iter().all(|form| form.prob == 1.0
+            && form.lemma == "walk"
+            && form.source == Source::Dictionary));
+        // An analysis is one of its forms but for the probability
+        assert!(forms.contains(&Analysis {
+            prob: 1.0,
+            ..walks.clone()
+        }));
+        // The forms of a form are the same
+        assert_eq!(dictionary.forms(&forms[8]), forms);
+        // A lemma that is no word form of the dictionary is no form
+        let went = analysis_of(&dictionary, "went", "VERB", PAST);
+        assert_eq!(forms_of(&dictionary, &went), [("went".into(), PAST.into())]);
+        // A lemma keeps its case
+        let me = analysis_of(&dictionary, "me", "PRON", ACCUSATIVE);
+        assert!(dictionary.forms(&me).iter().all(|form| form.lemma == "I"));
+    }
+
+    #[test]
+    fn an_analysis_kept_apart_has_its_forms() {
+        let dictionary = inflection_dictionary();
+        let geese = analysis_of(&dictionary, "geese", "NOUN", "Number=Plur");
+        let entry = geese.entry.unwrap();
+        let kept = Analysis::new(
+            "geese".into(),
+            "goose".into(),
+            geese.ud,
+            0.5,
+            Source::Dictionary,
+            Some(Entry::new(entry.table, entry.form)),
+        );
+        assert_eq!(dictionary.forms(&kept), dictionary.forms(&geese));
+        assert_eq!(
+            dictionary
+                .inflect(&kept, &[("Number", "Sing")])
+                .unwrap()
+                .word,
+            "goose"
+        );
+        // A word that is not the form of the entry has no lexeme
+        let other = Analysis {
+            word: "gooses".into(),
+            ..kept
+        };
+        assert!(dictionary.forms(&other).is_empty());
+        assert!(dictionary.inflect(&other, &[]).is_none());
+        let lost = Analysis {
+            entry: Some(Entry::new(u16::MAX, 0)),
+            ..geese
+        };
+        assert!(dictionary.forms(&lost).is_empty());
+    }
+
+    #[test]
+    fn inflect_keeps_the_other_features() {
+        let dictionary = inflection_dictionary();
+        let walks = ("walks", "VERB", PRESENT);
+        assert_eq!(
+            inflected(&dictionary, walks, &[("Tense", "Past")]).as_deref(),
+            Some("walked")
+        );
+        assert_eq!(
+            inflected(&dictionary, walks, &[("Person", "1")]).as_deref(),
+            Some("walk")
+        );
+        // No features: the analysis itself
+        assert_eq!(inflected(&dictionary, walks, &[]).as_deref(), Some("walks"));
+        let geese = ("geese", "NOUN", "Number=Plur");
+        assert_eq!(
+            inflected(&dictionary, geese, &[("Number", "Sing")]).as_deref(),
+            Some("goose")
+        );
+        assert_eq!(inflected(&dictionary, geese, &[("Tense", "Past")]), None);
+        assert_eq!(inflected(&dictionary, geese, &[("Number", "Dual")]), None);
+        assert_eq!(inflected(&dictionary, geese, &[("Unknown", "Yes")]), None);
+        let fine = ("fine", "ADJ", "Degree=Pos");
+        assert_eq!(
+            inflected(&dictionary, fine, &[("Degree", "Cmp")]).as_deref(),
+            Some("finer")
+        );
+        let i = ("i", "PRON", NOMINATIVE);
+        assert_eq!(
+            inflected(&dictionary, i, &[("Case", "Acc")]).as_deref(),
+            Some("me")
+        );
+        // A form with a feature more is another word
+        let be = ("be", "AUX", INFINITIVE);
+        let first = [("Mood", "Ind"), ("Number", "Sing"), ("Person", "1")];
+        assert_eq!(
+            inflected(
+                &dictionary,
+                be,
+                &[first.as_slice(), &[("Tense", "Pres")]].concat()
+            )
+            .as_deref(),
+            Some("am")
+        );
+        let m = (
+            "m",
+            "AUX",
+            "Mood=Ind|Number=Sing|Person=1|Tense=Pres|Typo=Yes|VerbForm=Fin",
+        );
+        assert_eq!(
+            inflected(&dictionary, m, &[("VerbForm", "Inf")]).as_deref(),
+            Some("be")
+        );
+    }
+
+    #[test]
+    fn inflect_from_the_infinitive() {
+        let dictionary = inflection_dictionary();
+        let walk = ("walk", "VERB", INFINITIVE);
+        // A finite form for features the infinitive has not, not the participle
+        let past = inflected(&dictionary, walk, &[("Tense", "Past")]);
+        assert_eq!(past.as_deref(), Some("walked"));
+        let analysis = analysis_of(&dictionary, "walk", "VERB", INFINITIVE);
+        let form = dictionary.inflect(&analysis, &[("Tense", "Past")]).unwrap();
+        assert_eq!(
+            dictionary.ud_tag(form.ud).unwrap().feats_string(),
+            PAST_THIRD
+        );
+        assert_eq!(form.prob, 1.0);
+        assert_eq!(
+            inflected(&dictionary, walk, &[("VerbForm", "Ger")]).as_deref(),
+            Some("walking")
+        );
+        // Of the participles the one without a feature more
+        let participle = dictionary
+            .inflect(&analysis, &[("Tense", "Past"), ("VerbForm", "Part")])
+            .unwrap();
+        assert_eq!(
+            dictionary.ud_tag(participle.ud).unwrap().feats_string(),
+            PARTICIPLE
+        );
+        let gerund = ("walking", "VERB", GERUND);
+        assert_eq!(
+            inflected(&dictionary, gerund, &[("Mood", "Imp")]).as_deref(),
+            Some("walk")
+        );
+    }
+
+    #[test]
+    fn inflect_gives_a_variant_only_for_a_variant() {
+        let dictionary = inflection_dictionary();
+        let gerund = [("VerbForm", "Ger")];
+        // Of equal forms the closest in spelling to the analysis
+        for (word, form) in [("traveled", "traveling"), ("travelled", "travelling")] {
+            let analysis = (word, "VERB", PAST_THIRD);
+            assert_eq!(
+                inflected(&dictionary, analysis, &gerund).as_deref(),
+                Some(form)
+            );
+        }
+        let travel = ("travel", "VERB", INFINITIVE);
+        assert_eq!(
+            inflected(&dictionary, travel, &[("Tense", "Past")]).as_deref(),
+            Some("traveled")
+        );
+        // A variant and an old form keep their kind where the lexeme has such a form
+        let dream = ("dream", "VERB", INFINITIVE);
+        assert_eq!(
+            inflected(&dictionary, dream, &[("Tense", "Past")]).as_deref(),
+            Some("dreamed")
+        );
+        let dreamt = ("dreamt", "VERB", PAST_THIRD);
+        assert_eq!(
+            inflected(&dictionary, dreamt, &gerund).as_deref(),
+            Some("dreaming")
+        );
+        let walkt = ("walkt", "VERB", PAST_THIRD);
+        assert_eq!(
+            inflected(&dictionary, walkt, &[("Person", "3")]).as_deref(),
+            Some("walkt")
+        );
+        assert_eq!(
+            inflected(&dictionary, walkt, &[("Tense", "Pres")]).as_deref(),
+            Some("walks")
+        );
+        let walk = ("walk", "VERB", INFINITIVE);
+        assert_eq!(
+            inflected(&dictionary, walk, &[("Tense", "Past"), ("Person", "3")]).as_deref(),
+            Some("walked")
+        );
+        // A nominal variant takes a main form closer in spelling than its variants
+        let cacti = ("cacti", "NOUN", "Number=Plur");
+        assert_eq!(
+            inflected(&dictionary, cacti, &[("Number", "Sing")]).as_deref(),
+            Some("cactus")
+        );
+        let caxtus = ("caxtus", "NOUN", "Number=Sing");
+        assert_eq!(
+            inflected(&dictionary, caxtus, &[("Number", "Plur")]).as_deref(),
+            Some("cacti")
+        );
+    }
+
+    #[test]
+    fn old_forms_alone_are_no_forms_of_a_word_in_use() {
+        let dictionary = inflection_dictionary();
+        let beautiful = ("beautiful", "ADJ", "Degree=Pos");
+        assert_eq!(
+            inflected(&dictionary, beautiful, &[("Degree", "Cmp")]),
+            None
+        );
+        // An old form gives them, and a variant alone is a form
+        let beautifuller = ("beautifuller", "ADJ", "Degree=Cmp");
+        assert_eq!(
+            inflected(&dictionary, beautifuller, &[]).as_deref(),
+            Some("beautifuller")
+        );
+        assert_eq!(
+            inflected(&dictionary, beautifuller, &[("Degree", "Pos")]).as_deref(),
+            Some("beautiful")
+        );
+        let spell = ("spell", "VERB", INFINITIVE);
+        assert_eq!(
+            inflected(&dictionary, spell, &[("Tense", "Past")]).as_deref(),
+            Some("spelt")
+        );
+    }
+
+    #[test]
+    fn nominals_agree_and_values_list_several() {
+        let dictionary = inflection_dictionary();
+        // A nominal without a gender or a number takes any
+        let fine = ("fine", "ADJ", "Degree=Pos");
+        assert_eq!(
+            inflected(&dictionary, fine, &[("Number", "Plur"), ("Gender", "Fem")]).as_deref(),
+            Some("fine")
+        );
+        let geese = ("geese", "NOUN", "Number=Plur");
+        assert_eq!(
+            inflected(&dictionary, geese, &[("Gender", "Fem")]).as_deref(),
+            Some("geese")
+        );
+        let walks = ("walks", "VERB", PRESENT);
+        assert_eq!(inflected(&dictionary, walks, &[("Gender", "Fem")]), None);
+        // A value of a form may list several
+        let its = ("its", "PRON", "Number=Sing|Person=3|Poss=Yes|PronType=Prs");
+        for case in ["Acc", "Nom", "Acc,Nom"] {
+            assert_eq!(
+                inflected(&dictionary, its, &[("Case", case)]).as_deref(),
+                Some("it"),
+                "{case}"
+            );
+        }
+        let it = (
+            "it",
+            "PRON",
+            "Case=Acc,Nom|Number=Sing|Person=3|PronType=Prs",
+        );
+        assert_eq!(
+            inflected(&dictionary, it, &[("Poss", "Yes")]).as_deref(),
+            Some("its")
+        );
+        assert_eq!(inflected(&dictionary, it, &[("Case", "Gen")]), None);
+        assert!(has("Case", Some("Acc,Nom"), "Nom") && !has("Case", None, "Nom"));
+        // A plurale tantum is plural
+        let clothes = ("clothes", "NOUN", "Number=Ptan");
+        assert_eq!(
+            inflected(&dictionary, clothes, &[("Number", "Plur")]).as_deref(),
+            Some("clothes")
+        );
+        assert_eq!(inflected(&dictionary, clothes, &[("Number", "Sing")]), None);
+        assert!(shares_part("Acc", "Acc,Nom") && !shares_part("Gen", "Acc,Nom"));
+    }
+
+    #[test]
+    fn analyses_of_the_rules_are_their_only_forms() {
+        let dictionary = inflection_dictionary();
+        let name = dictionary.analyze("Qzxw").remove(0);
+        assert_eq!(dictionary.forms(&name), std::slice::from_ref(&name));
+        let inflect = |analysis: &Analysis, feats: &[(&str, &str)]| {
+            dictionary.inflect(analysis, feats).map(|form| form.word)
+        };
+        assert_eq!(
+            inflect(&name, &[("Number", "Sing")]).as_deref(),
+            Some("Qzxw")
+        );
+        assert_eq!(
+            inflect(&name, &[("Gender", "Fem")]).as_deref(),
+            Some("Qzxw")
+        );
+        assert_eq!(inflect(&name, &[("Number", "Plur")]), None);
+        let comma = dictionary.analyze(",").remove(0);
+        assert_eq!(inflect(&comma, &[]).as_deref(), Some(","));
+        assert_eq!(inflect(&comma, &[("Number", "Sing")]), None);
+        // The probability of the form is one
+        let token = dictionary.analyze("QZXW").remove(1);
+        assert!(token.prob < 1.0);
+        assert_eq!(dictionary.inflect(&token, &[]).unwrap().prob, 1.0);
+        assert_eq!(dictionary.forms(&token)[0].prob, 1.0);
+        let unknown = Analysis {
+            ud: u16::MAX,
+            ..name
+        };
+        assert!(dictionary.inflect(&unknown, &[]).is_none());
     }
 }

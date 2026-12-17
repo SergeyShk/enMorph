@@ -15,7 +15,7 @@
 **enMorph** is a morphological analyzer of English: a Rust core with a Python API. For a word form it will find the analyses in a dictionary - the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features - choose among them by the sentence and give the forms of a lexeme by their features: plurals, verb forms and degrees of comparison.
 
 > [!WARNING]
-> Work in progress: so far the analyzer finds the analyses of the words of its dictionary and analyzes punctuation, numbers, abbreviations and names by rules; the choice by the sentence, other unknown words and inflection come in the next versions. Versions `0.1.0.devN` are published on TestPyPI, and the documentation site appears with the first release.
+> Work in progress: so far the analyzer finds the analyses of the words of its dictionary, analyzes punctuation, numbers, abbreviations and names by rules and gives the forms of a lexeme by their features; the choice by the sentence and other unknown words come in the next versions. Versions `0.1.0.devN` are published on TestPyPI, and the documentation site appears with the first release.
 
 ## Installation
 
@@ -35,10 +35,12 @@ from enmorph import Analyzer
 morph = Analyzer()
 analysis = morph.analyze("Geese")[0]
 analysis.lemma, analysis.pos, analysis.feats  # ('goose', 'NOUN', {'Number': 'Plur'})
+analysis.inflect(Number="Sing")  # 'goose'
+[form.word for form in morph.analyze("happier")[0].forms()]  # ['happy', 'happier', 'happiest']
 morph.lemmatize(["The", "children", "went", "home"])  # ['the', 'child', 'go', 'home']
 ```
 
-The analyzer and the analyses are described on the [Analyzer](https://github.com/SergeyShk/enMorph/blob/master/docs/analyzer.md) and [Word analysis](https://github.com/SergeyShk/enMorph/blob/master/docs/analysis.md) pages.
+The analyzer, the analyses and the forms of a lexeme are described on the [Analyzer](https://github.com/SergeyShk/enMorph/blob/master/docs/analyzer.md), [Word analysis](https://github.com/SergeyShk/enMorph/blob/master/docs/analysis.md) and [Inflection](https://github.com/SergeyShk/enMorph/blob/master/docs/inflection.md) pages.
 
 ## Development
 

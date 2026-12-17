@@ -1,16 +1,22 @@
 //! Python module `enmorph._enmorph`
 
-use std::collections::{BTreeSet, HashMap};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
-use pyo3::exceptions::{PyOSError, PyTypeError, PyValueError};
+use pyo3::create_exception;
+use pyo3::exceptions::{PyLookupError, PyOSError, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyByteArray, PyBytes, PyDict, PyFloat, PyIterator, PyList, PyString};
+use pyo3::sync::{MutexExt, PyOnceLock};
+use pyo3::types::{
+    PyByteArray, PyBytes, PyDict, PyFloat, PyIterator, PyList, PyString, PyWeakrefMethods,
+    PyWeakrefReference,
+};
 
 /// How many words `analyze_many` and `lemmatize` read and analyze at a time without the GIL: the
 /// input is not copied whole, and Ctrl+C is checked between the chunks
@@ -18,9 +24,22 @@ const CHUNK: usize = 8192;
 /// `errno` of an invalid argument, the same on POSIX and in the C runtime of Windows
 const EINVAL: i32 = 22;
 
-/// The functions that restore an analysis and an analyzer from pickle
+/// The functions that restore an analysis, an analyzer and the analyzer of analyses from pickle
 static RESTORE_ANALYSIS: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 static RESTORE_ANALYZER: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+static RESTORE_ANALYSES_ANALYZER: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+/// The analyzer of the dictionary of the package that unpickled analyses take: one for the process
+static PACKAGE: PyOnceLock<Py<Analyzer>> = PyOnceLock::new();
+/// Analyzers of dictionary files that unpickled analyses take, by path; a weak reference lets an
+/// analyzer go with its analyses
+static FILES: Mutex<BTreeMap<PathBuf, Py<PyWeakrefReference>>> = Mutex::new(BTreeMap::new());
+
+create_exception!(
+    enmorph,
+    FormNotFoundError,
+    PyLookupError,
+    "The lexeme has no form with the requested features"
+);
 
 /// Part of speech and features of a UD tag as text
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -52,11 +71,65 @@ fn interned(tag: Tag) -> &'static Tag {
     tag
 }
 
+/// The analyzer of the analyses of one thread. Analyses hold their analyzer through the handle of
+/// their thread: in Python without the GIL a reference count of a shared object that several
+/// threads change slows the analysis several times
+struct Handle {
+    analyzer: Py<Analyzer>,
+}
+
+/// How many handles a thread keeps: a thread uses few analyzers by turns, and a long list would
+/// make unpickling thousands of analyses quadratic
+const HANDLE_SLOTS: usize = 4;
+
+/// Handles of the analyzers of a thread: the address of the analyzer object and a weak reference,
+/// so a handle lives as long as its analyses and does not keep the analyzer longer; a new handle
+/// takes the place of a dead one or the next place in turn
+struct Handles {
+    slots: [(usize, Weak<Handle>); HANDLE_SLOTS],
+    next: usize,
+}
+
+thread_local! {
+    static HANDLES: RefCell<Handles> = const {
+        RefCell::new(Handles {
+            slots: [const { (0, Weak::new()) }; HANDLE_SLOTS],
+            next: 0,
+        })
+    };
+}
+
+/// The form of the table of an analysis in pickle: the checksum of the dictionary in the high 32
+/// bits, the table and the form in the low ones, all ones for no table
+const NO_ENTRY: u64 = 0xFFFF_FFFF;
+
+fn saved_entry(checksum: u32, entry: Option<enmorph::Entry>) -> u64 {
+    let low = entry.map_or(NO_ENTRY, |entry| {
+        (u64::from(entry.table) << 16) | u64::from(entry.form)
+    });
+    (u64::from(checksum) << 32) | low
+}
+
+/// Arguments of `_analysis`: the fields of an analysis, the analyzer of its dictionary and the form
+/// of its table
+type AnalysisState = (
+    String,
+    String,
+    Py<PyString>,
+    Py<PyString>,
+    f64,
+    Py<PyString>,
+    Py<SavedAnalyzer>,
+    Option<u64>,
+);
+
 /// Analysis of a word form
 ///
 /// Description:
-///     Analyses are immutable and hashable; they are compared without the probability. Pickle
-///     keeps all their fields
+///     Analyses are immutable and hashable; they are compared without the probability, so an
+///     analysis equals its form from forms(). An analysis keeps its analyzer; pickle keeps its
+///     fields and the dictionary file of the analyzer, and unpickling takes the analyzer of that
+///     file the process has, or the dictionary of the package if the file is gone
 ///
 /// Attributes:
 ///     word (str): The word form as the dictionary spells it, in lower case; for an analysis of
@@ -86,6 +159,55 @@ struct Analysis {
     #[pyo3(get)]
     source: &'static str,
     tag: &'static Tag,
+    /// Number of the tag in the dictionary of the analyzer; `None` if it has no such tag
+    ud: Option<u16>,
+    /// The form of the inflection table; an unpickled analysis finds it on first use
+    entry: OnceLock<Option<enmorph::Entry>>,
+    /// The analyzer that gave the analysis, through the handle of a thread: its dictionary has the
+    /// forms of the lexeme
+    handle: Arc<Handle>,
+}
+
+impl Analysis {
+    /// The analysis as the core has it: the forms of its lexeme come from it. An analysis of a
+    /// lexeme that the dictionary does not have (pickled with another one) has none
+    fn core(&self) -> Option<enmorph::Analysis> {
+        let source = source(self.source)?;
+        let ud = self.ud?;
+        let entry = *self.entry.get_or_init(|| self.find_entry(ud, source));
+        if entry.is_none() && source == enmorph::Source::Dictionary {
+            return None;
+        }
+        Some(enmorph::Analysis::new(
+            self.word.clone(),
+            self.lemma.clone(),
+            ud,
+            self.prob,
+            source,
+            entry,
+        ))
+    }
+
+    /// The form of the table of an unpickled analysis: the one of the same analysis in the
+    /// dictionary of its analyzer
+    fn find_entry(&self, ud: u16, source: enmorph::Source) -> Option<enmorph::Entry> {
+        if source != enmorph::Source::Dictionary {
+            return None;
+        }
+        let dictionary = &self.handle.analyzer.get().dictionary;
+        (dictionary.analyze(&self.word).into_iter())
+            .find(|analysis| {
+                analysis.source == source && analysis.ud == ud && analysis.lemma == self.lemma
+            })
+            .and_then(|analysis| analysis.entry)
+    }
+}
+
+/// The source of an analysis by its name
+fn source(name: &str) -> Option<enmorph::Source> {
+    [enmorph::Source::Dictionary, enmorph::Source::Rule]
+        .into_iter()
+        .find(|source| source.as_str() == name)
 }
 
 #[pymethods]
@@ -102,6 +224,112 @@ impl Analysis {
             feats.set_item(name, value)?;
         }
         Ok(feats)
+    }
+
+    /// Forms of the lexeme
+    ///
+    /// Description:
+    ///     The lemma, then the forms in the order of the paradigm: for a verb the infinitive, the
+    ///     gerund, the participles and the finite forms by mood, tense, number and person, for a
+    ///     noun by number, for an adjective by degree; then the variants. The probability of every
+    ///     form is 1. An analysis of a rule is its only form
+    ///
+    /// Returns:
+    ///     list[Analysis]: The forms; empty if the dictionary of the analyzer has no lexeme of the
+    ///     analysis
+    ///
+    /// Example:
+    ///     >>> from enmorph import Analyzer
+    ///     >>> [form.word for form in Analyzer().analyze("happier")[0].forms()]
+    ///     ['happy', 'happier', 'happiest']
+    fn forms(&self, py: Python<'_>) -> PyResult<Vec<Py<Analysis>>> {
+        let Some(core) = self.core() else {
+            return Ok(Vec::new());
+        };
+        let analyzer = self.handle.analyzer.get();
+        analyzer.convert(py, &self.handle, analyzer.dictionary.forms(&core))
+    }
+
+    /// The form with the given features
+    ///
+    /// Description:
+    ///     Of the forms of the lexeme with the given UD features, the one that keeps most of the
+    ///     other features of the analysis: "walks" in the past is "walked". An infinitive or a
+    ///     gerund asked for a tense, a mood, a person or a number gives a finite form. An archaic
+    ///     or nonstandard form comes only from such a form
+    ///
+    /// Arguments:
+    ///     **feats (str): UD features and their values: Number="Plur", Tense="Past"
+    ///
+    /// Returns:
+    ///     str: The word form as the dictionary spells it, in lower case; for an analysis of the
+    ///         rules, the token in its original case
+    ///
+    /// Raises:
+    ///     FormNotFoundError: If the lexeme has no form with these features, or the dictionary has
+    ///         no lexeme of the analysis
+    ///     ValueError: If the dictionary has no such feature or value
+    ///     TypeError: If a value is not a string
+    ///
+    /// Example:
+    ///     >>> from enmorph import Analyzer
+    ///     >>> morph = Analyzer()
+    ///     >>> morph.analyze("geese")[0].inflect(Number="Sing")
+    ///     'goose'
+    ///     >>> morph.analyze("walk")[0].inflect(Tense="Past")
+    ///     'walked'
+    #[pyo3(signature = (**feats))]
+    fn inflect(&self, py: Python<'_>, feats: Option<&Bound<'_, PyDict>>) -> PyResult<String> {
+        let analyzer = self.handle.analyzer.get();
+        let mut requested: Vec<(String, String)> = Vec::new();
+        for (name, value) in feats.into_iter().flatten() {
+            let name: String = name.extract()?;
+            let Ok(value) = value.cast::<PyString>() else {
+                return Err(type_error(
+                    &format!("The value of the feature {name} must be a string"),
+                    &value,
+                ));
+            };
+            // The parts of a value with several are in the order of letters: `Acc,Nom`
+            let given = value.to_str()?;
+            let mut parts: Vec<&str> = given.split(',').collect();
+            parts.sort_unstable();
+            let value = parts.join(",");
+            let Some(values) = analyzer.features.get(&name) else {
+                return Err(PyValueError::new_err(format!(
+                    "Unknown UD feature {name}; the dictionary has {}",
+                    listed(analyzer.features.keys())
+                )));
+            };
+            if !values.contains(&value) {
+                return Err(PyValueError::new_err(format!(
+                    "Unknown value of the feature {name}: {given}; the dictionary has {}",
+                    listed(values)
+                )));
+            }
+            requested.push((name, value));
+        }
+        requested.sort();
+        let pairs: Vec<(&str, &str)> = (requested.iter())
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let Some(core) = self.core() else {
+            return Err(FormNotFoundError::new_err(format!(
+                "The dictionary of the analyzer has no lexeme of {}",
+                py_repr(py, &self.word)?
+            )));
+        };
+        if let Some(form) = analyzer.dictionary.inflect(&core, &pairs) {
+            return Ok(form.word);
+        }
+        let feats: Vec<String> = (requested.iter())
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        Err(FormNotFoundError::new_err(format!(
+            "The lexeme of {} has no form {}",
+            py_repr(py, &self.word)?,
+            feats.join("|")
+        )))
     }
 
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
@@ -143,45 +371,33 @@ impl Analysis {
         slf
     }
 
-    #[allow(clippy::type_complexity)]
-    fn __reduce__<'py>(
-        &self,
-        py: Python<'py>,
-    ) -> PyResult<(
-        Bound<'py, PyAny>,
-        (
-            String,
-            String,
-            Bound<'py, PyString>,
-            Bound<'py, PyString>,
-            f64,
-            Bound<'py, PyString>,
-        ),
-    )> {
-        let restore = RESTORE_ANALYSIS.get_or_try_init(py, || {
-            PyResult::Ok(
-                py.import("enmorph._enmorph")?
-                    .getattr("_analysis")?
-                    .unbind(),
-            )
-        })?;
-        // Interned strings are one object for all the analyses of a list: pickle writes them once
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, AnalysisState)> {
+        let analyzer = self.handle.analyzer.bind(py);
+        let checksum = analyzer.get().dictionary.checksum();
+        // Interned strings and the analyzer are one object for all the analyses of a list: pickle
+        // writes them once
         Ok((
-            restore.bind(py).clone(),
+            restorer(py, &RESTORE_ANALYSIS, "_analysis")?,
             (
                 self.word.clone(),
                 self.lemma.clone(),
-                PyString::intern(py, &self.tag.pos),
-                PyString::intern(py, &self.tag.feats),
+                PyString::intern(py, &self.tag.pos).unbind(),
+                PyString::intern(py, &self.tag.feats).unbind(),
                 self.prob,
-                PyString::intern(py, self.source),
+                PyString::intern(py, self.source).unbind(),
+                Analyzer::saved_for_analyses(analyzer)?,
+                (self.entry.get()).map(|&entry| saved_entry(checksum, entry)),
             ),
         ))
     }
 }
 
-/// Restores an analysis from pickle
+/// Restores an analysis from pickle with its analyzer, by default the one of the dictionary of the
+/// package. The form of its table is taken from `entry` if that is for the same dictionary,
+/// otherwise found on first use
 #[pyfunction]
+#[pyo3(signature = (word, lemma, pos, feats, prob, source, analyzer=None, entry=None))]
+#[allow(clippy::too_many_arguments)]
 fn _analysis(
     py: Python<'_>,
     word: String,
@@ -190,15 +406,30 @@ fn _analysis(
     feats: String,
     prob: f64,
     source: &str,
+    analyzer: Option<Bound<'_, Analyzer>>,
+    entry: Option<u64>,
 ) -> PyResult<Py<Analysis>> {
-    let source = match source {
-        "dictionary" => enmorph::Source::Dictionary.as_str(),
-        "rule" => enmorph::Source::Rule.as_str(),
-        _ => {
-            return Err(PyValueError::new_err(format!(
-                "Unknown source of an analysis: {source}"
-            )));
+    let Some(source) = self::source(source).map(enmorph::Source::as_str) else {
+        return Err(PyValueError::new_err(format!(
+            "Unknown source of an analysis: {source}"
+        )));
+    };
+    let analyzer = match analyzer {
+        Some(analyzer) => analyzer,
+        None => package(py)?.into_bound(py),
+    };
+    let this = analyzer.get();
+    let tag = interned(Tag { pos, feats });
+    let ud = this.tag_numbers.get(tag).copied();
+    let entry = match entry {
+        _ if ud.is_none() => OnceLock::from(None),
+        Some(saved) if saved >> 32 == u64::from(this.dictionary.checksum()) => {
+            let low = saved & NO_ENTRY;
+            OnceLock::from(
+                (low != NO_ENTRY).then(|| enmorph::Entry::new((low >> 16) as u16, low as u16)),
+            )
         }
+        _ => OnceLock::new(),
     };
     untracked(
         py,
@@ -207,9 +438,83 @@ fn _analysis(
             lemma,
             prob,
             source,
-            tag: interned(Tag { pos, feats }),
+            tag,
+            ud,
+            entry,
+            handle: Analyzer::handle(&analyzer),
         },
     )
+}
+
+/// Arguments of `_analyses_analyzer`: the path of the dictionary file and the check
+type SavedState = (Option<OsString>, bool);
+
+/// The analyzer of analyses in pickle: kept once for all the analyses of a list, it restores the
+/// analyzer of the dictionary of the package or of the file at `path`
+#[pyclass(frozen, module = "enmorph")]
+struct SavedAnalyzer {
+    /// A string, as a path of `pathlib` of one system does not unpickle on another
+    path: Option<OsString>,
+    verify: bool,
+}
+
+#[pymethods]
+impl SavedAnalyzer {
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, SavedState)> {
+        let restore = restorer(py, &RESTORE_ANALYSES_ANALYZER, "_analyses_analyzer")?;
+        Ok((restore, (self.path.clone(), self.verify)))
+    }
+}
+
+/// Restores the analyzer of analyses from pickle: the analyzer of the file at `path` that the
+/// process has, otherwise a new one; the analyzer of the dictionary of the package without a path
+/// or if the file is gone or no longer loads
+#[pyfunction]
+#[pyo3(signature = (path=None, verify=false))]
+fn _analyses_analyzer(
+    py: Python<'_>,
+    path: Option<PathBuf>,
+    verify: bool,
+) -> PyResult<Py<Analyzer>> {
+    let Some(path) = path else {
+        return package(py);
+    };
+    match shared(py, path, verify) {
+        Err(err)
+            if err.is_instance_of::<PyOSError>(py) || err.is_instance_of::<PyValueError>(py) =>
+        {
+            package(py)
+        }
+        result => result,
+    }
+}
+
+/// The analyzer of the dictionary of the package, shared in the process
+fn package(py: Python<'_>) -> PyResult<Py<Analyzer>> {
+    let analyzer = PACKAGE.get_or_try_init(py, || Py::new(py, Analyzer::new(py, None, false)?))?;
+    Ok(analyzer.clone_ref(py))
+}
+
+/// The analyzer of the file at `path` that the process shares, verified with `verify`
+fn shared(py: Python<'_>, path: PathBuf, verify: bool) -> PyResult<Py<Analyzer>> {
+    let known = (FILES.lock_py_attached(py))
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&path)
+        .and_then(|reference| reference.bind(py).upgrade());
+    if let Some(analyzer) = known.and_then(|known| known.cast_into::<Analyzer>().ok())
+        && (!verify || analyzer.get().verified)
+    {
+        return Ok(analyzer.unbind());
+    }
+    // The dictionary is loaded without the lock: the loading lets other threads run
+    let analyzer = Bound::new(py, Analyzer::new(py, Some(path.clone()), verify)?)?;
+    let reference = PyWeakrefReference::new(&analyzer)?.unbind();
+    let mut files = FILES
+        .lock_py_attached(py)
+        .unwrap_or_else(PoisonError::into_inner);
+    files.retain(|_, known| known.bind(py).upgrade().is_some());
+    files.insert(path, reference);
+    Ok(analyzer.unbind())
 }
 
 /// Morphological analyzer of English
@@ -241,13 +546,20 @@ fn _analysis(
 ///     >>> morph = Analyzer()
 ///     >>> sorted({analysis.lemma for analysis in morph.analyze("geese")})
 ///     ['goose']
-#[pyclass(frozen, module = "enmorph")]
+#[pyclass(frozen, weakref, module = "enmorph")]
 struct Analyzer {
     dictionary: enmorph::Dictionary,
     /// The tag of every number of the dictionary
     tags: Vec<&'static Tag>,
+    /// Numbers of the tags, for unpickling
+    tag_numbers: HashMap<&'static Tag, u16>,
+    /// Values of every feature of the dictionary; a value that lists several (`Acc,Nom`) gives
+    /// each of them too
+    features: BTreeMap<String, BTreeSet<String>>,
     path: PathBuf,
     verified: bool,
+    /// The analyzer of its analyses in pickle, made once: one object for all analyses of a list
+    saved_for_analyses: PyOnceLock<Py<SavedAnalyzer>>,
 }
 
 #[pymethods]
@@ -281,7 +593,7 @@ impl Analyzer {
                 Ok(dictionary)
             })
             .map_err(|err| load_error(&path, err))?;
-        let tags = dictionary
+        let tags: Vec<&'static Tag> = dictionary
             .ud_tags()
             .map(|tag| {
                 interned(Tag {
@@ -290,11 +602,25 @@ impl Analyzer {
                 })
             })
             .collect();
+        let tag_numbers = (tags.iter().enumerate())
+            .filter_map(|(ud, &tag)| Some((tag, u16::try_from(ud).ok()?)))
+            .collect();
+        let mut features: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for tag in dictionary.ud_tags() {
+            for (name, value) in tag.feats() {
+                let values = features.entry(name.to_owned()).or_default();
+                values.insert(value.to_owned());
+                values.extend(value.split(',').map(str::to_owned));
+            }
+        }
         Ok(Analyzer {
             dictionary,
             tags,
+            tag_numbers,
+            features,
             path,
             verified: verify,
+            saved_for_analyses: PyOnceLock::new(),
         })
     }
 
@@ -384,9 +710,13 @@ impl Analyzer {
     ///     [('PROPN', 'rule')]
     ///     >>> morph.analyze("qzxw")
     ///     []
-    fn analyze(&self, py: Python<'_>, word: &Bound<'_, PyAny>) -> PyResult<Vec<Py<Analysis>>> {
-        let word = text(word)?;
-        self.convert(py, self.dictionary.analyze(&word))
+    fn analyze(slf: &Bound<'_, Self>, word: &Bound<'_, PyAny>) -> PyResult<Vec<Py<Analysis>>> {
+        let (this, word) = (slf.get(), text(word)?);
+        this.convert(
+            slf.py(),
+            &Analyzer::handle(slf),
+            this.dictionary.analyze(&word),
+        )
     }
 
     /// Analyses of a list of word forms
@@ -411,20 +741,20 @@ impl Analyzer {
     ///     >>> [analysis.lemma for analysis in analyses[0]], analyses[1]
     ///     (['goose'], [])
     fn analyze_many<'py>(
-        &self,
-        py: Python<'py>,
+        slf: &Bound<'py, Self>,
         words: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyList>> {
+        let (py, this, handle) = (slf.py(), slf.get(), Analyzer::handle(slf));
         let mut words = Words::new(words)?;
         let result = PyList::empty(py);
         while words.next_chunk()? {
             let analyses = py.detach(|| {
                 (words.texts.iter())
-                    .map(|word| self.dictionary.analyze(word))
+                    .map(|word| this.dictionary.analyze(word))
                     .collect::<Vec<_>>()
             });
             for analyses in analyses {
-                let list = PyList::new(py, self.convert(py, analyses)?)?;
+                let list = PyList::new(py, this.convert(py, &handle, analyses)?)?;
                 // A list of analyses refers to no tracked object, and a list per word would make
                 // the collector go over all of them again and again
                 // SAFETY: the pointer is a live list, a type with `Py_TPFLAGS_HAVE_GC`, which may be
@@ -535,14 +865,8 @@ impl Analyzer {
 
     /// Pickle keeps the path and the check: the dictionary is loaded again from the file
     fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, (PathBuf, bool))> {
-        let restore = RESTORE_ANALYZER.get_or_try_init(py, || {
-            PyResult::Ok(
-                py.import("enmorph._enmorph")?
-                    .getattr("_analyzer")?
-                    .unbind(),
-            )
-        })?;
-        Ok((restore.bind(py).clone(), (self.path.clone(), self.verified)))
+        let restore = restorer(py, &RESTORE_ANALYZER, "_analyzer")?;
+        Ok((restore, (self.path.clone(), self.verified)))
     }
 }
 
@@ -554,10 +878,64 @@ fn _analyzer(py: Python<'_>, path: PathBuf, verify: bool) -> PyResult<Analyzer> 
 }
 
 impl Analyzer {
-    /// Analyses for Python
+    /// The handle of the analyzer for the analyses of this thread: one per analyzer and thread
+    /// while its analyses live
+    fn handle(slf: &Bound<'_, Self>) -> Arc<Handle> {
+        let address = slf.as_ptr() as usize;
+        let new = || {
+            Arc::new(Handle {
+                analyzer: slf.clone().unbind(),
+            })
+        };
+        // A thread that is ending has no handles: the handle is made without keeping it
+        HANDLES
+            .try_with(|handles| {
+                let mut handles = handles.borrow_mut();
+                let found = (handles.slots.iter())
+                    .filter(|(known, _)| *known == address)
+                    .find_map(|(_, handle)| handle.upgrade());
+                if let Some(handle) = found {
+                    return handle;
+                }
+                let slot = match (handles.slots.iter())
+                    .position(|(_, handle)| handle.strong_count() == 0)
+                {
+                    Some(slot) => slot,
+                    None => {
+                        let slot = handles.next;
+                        handles.next = (slot + 1) % HANDLE_SLOTS;
+                        slot
+                    }
+                };
+                let handle = new();
+                handles.slots[slot] = (address, Arc::downgrade(&handle));
+                handle
+            })
+            .unwrap_or_else(|_| new())
+    }
+
+    /// The analyzer of its analyses in pickle, made once: the dictionary of the package is kept
+    /// without its path, so another environment takes its own
+    fn saved_for_analyses(analyzer: &Bound<'_, Analyzer>) -> PyResult<Py<SavedAnalyzer>> {
+        let (py, this) = (analyzer.py(), analyzer.get());
+        let saved = this.saved_for_analyses.get_or_try_init(py, || {
+            let path = (this.path != default_path(py)?).then(|| this.path.clone().into_os_string());
+            Py::new(
+                py,
+                SavedAnalyzer {
+                    verify: path.is_some() && this.verified,
+                    path,
+                },
+            )
+        })?;
+        Ok(saved.clone_ref(py))
+    }
+
+    /// Analyses for Python; `handle` is the handle of this analyzer
     fn convert(
         &self,
         py: Python<'_>,
+        handle: &Arc<Handle>,
         analyses: Vec<enmorph::Analysis>,
     ) -> PyResult<Vec<Py<Analysis>>> {
         analyses
@@ -570,6 +948,9 @@ impl Analyzer {
                     prob: analysis.prob,
                     source: analysis.source.as_str(),
                     tag,
+                    ud: Some(analysis.ud),
+                    entry: OnceLock::from(analysis.entry),
+                    handle: Arc::clone(handle),
                 })
             })
             .map(|analysis| untracked(py, analysis))
@@ -577,9 +958,29 @@ impl Analyzer {
     }
 }
 
-/// An analysis as a Python object that the garbage collector does not track. An analysis refers to
-/// no Python object, so it can close no cycle; tracking hundreds of thousands of them takes much
-/// of the time of `analyze_many`
+/// A function of the module that pickle calls to restore an object, looked up once
+fn restorer<'py>(
+    py: Python<'py>,
+    cell: &'static PyOnceLock<Py<PyAny>>,
+    name: &str,
+) -> PyResult<Bound<'py, PyAny>> {
+    let function = cell.get_or_try_init(py, || {
+        PyResult::Ok(py.import("enmorph._enmorph")?.getattr(name)?.unbind())
+    })?;
+    Ok(function.bind(py).clone())
+}
+
+/// Names or values for a message: in order, separated by commas
+fn listed<'a>(items: impl IntoIterator<Item = &'a String>) -> String {
+    (items.into_iter())
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// An analysis as a Python object that the garbage collector does not track. An analysis refers
+/// only to its analyzer, which refers to no analysis, so it can close no cycle; tracking hundreds
+/// of thousands of them takes much of the time of `analyze_many`
 fn untracked(py: Python<'_>, analysis: Analysis) -> PyResult<Py<Analysis>> {
     let object = Py::new(py, analysis)?;
     let pointer = object.as_ptr();
@@ -744,9 +1145,14 @@ fn type_error(message: &str, value: &Bound<'_, PyAny>) -> PyErr {
 fn _enmorph(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Analyzer>()?;
     m.add_class::<Analysis>()?;
+    m.add("FormNotFoundError", m.py().get_type::<FormNotFoundError>())?;
     m.add_function(wrap_pyfunction!(_analysis, m)?)?;
     m.add_function(wrap_pyfunction!(_analyzer, m)?)?;
+    m.add_function(wrap_pyfunction!(_analyses_analyzer, m)?)?;
     m.add("__version__", package_version())?;
-    m.add("__all__", ["Analysis", "Analyzer", "__version__"])?;
+    m.add(
+        "__all__",
+        ["Analysis", "Analyzer", "FormNotFoundError", "__version__"],
+    )?;
     Ok(())
 }

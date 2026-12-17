@@ -1,6 +1,6 @@
 # Word analysis
 
-An analysis is an `Analysis` object returned by the `analyze` and `analyze_many` methods of the [analyzer](analyzer.md): the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features, the probability and the source of the analysis. Analyses are immutable; they can be compared (the probability takes no part in the comparison), put into sets and pickled.
+An analysis is an `Analysis` object returned by the `analyze` and `analyze_many` methods of the [analyzer](analyzer.md): the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features, the probability and the source of the analysis. Analyses are immutable; they can be compared (the probability takes no part in the comparison), put into sets and pickled. The methods `forms()` and `inflect()` give the forms of the lexeme of an analysis: see [Inflection](inflection.md).
 
 === "Code"
 

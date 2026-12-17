@@ -1,8 +1,8 @@
 //! English morphological analyzer: the analyses of a word form (lemma, part of speech and
-//! Universal Dependencies features), the most probable first. Word forms are kept in a finite
-//! state automaton, and their analyses are restored through paradigms; rules analyze signs,
-//! numbers, abbreviations, addresses and names by the shape of a token and weigh the analyses of a
-//! word with a capital
+//! Universal Dependencies features), the most probable first, and the forms of their lexemes. Word
+//! forms are kept in a finite state automaton, and their analyses are restored through paradigms;
+//! rules analyze signs, numbers, abbreviations, addresses and names by the shape of a token and
+//! weigh the analyses of a word with a capital
 //!
 //! ```no_run
 //! # #[cfg(feature = "bundled")] {
@@ -11,6 +11,8 @@
 //! let dictionary = Dictionary::bundled()?;
 //! let analyses = dictionary.analyze("mice");
 //! assert!(analyses.iter().any(|analysis| analysis.lemma == "mouse"));
+//! let singular = dictionary.inflect(&analyses[0], &[("Number", "Sing")]);
+//! assert_eq!(singular.map(|form| form.word).as_deref(), Some("mouse"));
 //! # }
 //! # Ok::<(), enmorph::Error>(())
 //! ```

@@ -7,12 +7,13 @@ import os
 import pickle
 import threading
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
 import enmorph
-from enmorph import Analysis, Analyzer
+from enmorph import Analysis, Analyzer, FormNotFoundError
 
 ROOT = Path(__file__).parents[1]
 UPOS = {
@@ -421,6 +422,7 @@ def test_analyses_are_not_tracked_by_the_garbage_collector(morph):
     analyses = [
         *morph.analyze("walk"),
         *morph.analyze_many(["cats"])[0],
+        *morph.analyze("geese")[0].forms(),
         pickle.loads(pickle.dumps(morph.analyze("walk")[0])),
     ]
     assert not any(gc.is_tracked(analysis) for analysis in analyses)
@@ -694,3 +696,245 @@ def test_dictionary_covers_common_words(morph):
         "end",
     ]
     assert [word for word in words if not morph.is_known(word)] == []
+
+
+def first(morph, word, pos):
+    return next(a for a in morph.analyze(word) if a.pos == pos)
+
+
+def test_forms_of_a_lexeme(morph):
+    geese = morph.analyze("geese")[0]
+    forms = geese.forms()
+    assert [(form.word, form.feats) for form in forms][:2] == [
+        ("goose", {"Number": "Sing"}),
+        ("geese", {"Number": "Plur"}),
+    ]
+    assert all(form.lemma == "goose" and form.pos == "NOUN" for form in forms)
+    assert all(form.prob == 1.0 and form.source == "dictionary" for form in forms)
+    # An analysis equals its form: the probability takes no part in the comparison
+    assert geese in forms
+    assert [form.word for form in first(morph, "good", "ADJ").forms()][:3] == [
+        "good",
+        "better",
+        "best",
+    ]
+    assert [form.word for form in morph.analyze("I")[0].forms()] == ["i", "me"]
+    assert all(form.lemma == "I" for form in morph.analyze("me")[0].forms())
+
+
+def test_forms_of_a_verb_go_in_the_order_of_the_paradigm(morph):
+    forms = first(morph, "walks", "VERB").forms()
+    assert [(form.word, form.feats.get("VerbForm")) for form in forms][:5] == [
+        ("walk", "Inf"),
+        ("walking", "Ger"),
+        ("walking", "Part"),
+        ("walked", "Part"),
+        ("walked", "Part"),
+    ]
+    main = [form for form in forms if form.word in {"walk", "walks", "walking", "walked"}]
+    assert forms[: len(main)] == main
+    order = {"Inf": 0, "Ger": 1, "Part": 2, "Fin": 3}
+    places = [order[form.feats["VerbForm"]] for form in main]
+    assert places == sorted(places)
+    assert main[-1].feats == {"Mood": "Imp", "VerbForm": "Fin"}
+
+
+def test_an_analysis_of_a_rule_is_its_only_form(morph):
+    name = morph.analyze("Qzxw")[0]
+    assert name.forms() == [name]
+    assert name.forms()[0].prob == 1.0
+    assert name.inflect(Number="Sing") == "Qzxw"
+    # A nominal without a gender agrees with any
+    assert name.inflect(Gender="Fem") == "Qzxw"
+    with pytest.raises(FormNotFoundError, match="'Qzxw' has no form Number=Plur"):
+        name.inflect(Number="Plur")
+
+
+@pytest.mark.parametrize(
+    ("word", "pos", "feats", "form"),
+    [
+        ("walk", "VERB", {"Tense": "Past"}, "walked"),
+        ("walks", "VERB", {"Tense": "Past"}, "walked"),
+        ("walks", "NOUN", {"Number": "Sing"}, "walk"),
+        ("walk", "VERB", {"VerbForm": "Ger"}, "walking"),
+        ("went", "VERB", {"Tense": "Pres"}, "goes"),
+        ("went", "VERB", {"VerbForm": "Part", "Tense": "Past"}, "gone"),
+        ("geese", "NOUN", {"Number": "Sing"}, "goose"),
+        ("children", "NOUN", {"Number": "Sing"}, "child"),
+        ("good", "ADJ", {"Degree": "Cmp"}, "better"),
+        ("good", "ADJ", {"Degree": "Sup"}, "best"),
+        ("I", "PRON", {"Case": "Acc"}, "me"),
+        ("him", "PRON", {"Case": "Nom"}, "he"),
+        ("are", "AUX", {"Number": "Sing", "Person": "3"}, "is"),
+        ("bear", "VERB", {"VerbForm": "Part", "Tense": "Past"}, "born"),
+        ("stick", "VERB", {"Tense": "Past"}, "stuck"),
+        ("ring", "VERB", {"Tense": "Past"}, "rang"),
+        ("ring", "VERB", {"VerbForm": "Part", "Tense": "Past"}, "rung"),
+        ("consist", "VERB", {"Tense": "Past"}, "consisted"),
+        ("clothes", "NOUN", {"Number": "Plur"}, "clothes"),
+    ],
+)
+def test_inflect(morph, word, pos, feats, form):
+    assert first(morph, word, pos).inflect(**feats) == form
+
+
+def test_inflect_keeps_the_other_features(morph):
+    walks = first(morph, "walks", "VERB")
+    assert walks.inflect() == "walks"
+    assert walks.inflect(Person="1") == "walk"
+    be = first(morph, "be", "AUX")
+    assert be.inflect(Mood="Ind", Number="Sing", Person="1", Tense="Pres") == "am"
+    assert be.inflect(Tense="Past", Number="Plur") == "were"
+    assert first(morph, "is", "AUX").inflect(Tense="Past") == "was"
+    # Of the forms with the same features the closest in spelling to the analysis
+    assert first(morph, "travelled", "VERB").inflect(VerbForm="Ger") == "travelling"
+    assert first(morph, "traveled", "VERB").inflect(VerbForm="Ger") == "traveling"
+    # A contraction gives a contraction
+    assert first(morph, "'m", "AUX").inflect(Person="3") == "'s"
+
+
+def test_contractions_and_misspellings_are_variants(morph):
+    forms = [form.word for form in first(morph, "be", "AUX").forms()]
+    full = max(forms.index(word) for word in ["am", "are", "is", "was", "were"])
+    assert full < min(forms.index(word) for word in ["m", "'m", "'re", "'s", "ai"])
+
+
+@pytest.mark.parametrize(
+    ("lemma", "form"),
+    [("beautiful", "beautifuller"), ("excellent", "excellenter"), ("important", "importanter")],
+)
+def test_old_forms_alone_are_no_forms_of_a_word_in_use(morph, lemma, form):
+    analysis = first(morph, lemma, "ADJ")
+    assert form in [other.word for other in analysis.forms()]
+    with pytest.raises(FormNotFoundError, match=rf"'{lemma}' has no form Degree=Cmp$"):
+        analysis.inflect(Degree="Cmp")
+
+
+def test_inflect_errors(morph):
+    geese = morph.analyze("geese")[0]
+    with pytest.raises(FormNotFoundError, match="'geese' has no form Tense=Past") as error:
+        geese.inflect(Tense="Past")
+    assert isinstance(error.value, LookupError)
+    assert issubclass(enmorph.FormNotFoundError, LookupError)
+    with pytest.raises(FormNotFoundError, match=r"'geese' has no form Number=Sing\|Tense=Past$"):
+        geese.inflect(Tense="Past", Number="Sing")
+    with pytest.raises(
+        ValueError, match=r"Unknown value of the feature Number: Dual; .*Plur, Ptan"
+    ):
+        geese.inflect(Number="Dual")
+    with pytest.raises(ValueError, match=r"Unknown UD feature Animacy; the dictionary has Abbr, "):
+        geese.inflect(Animacy="Anim")
+    with pytest.raises(ValueError, match="Unknown value of the feature Case: Nom,Acc"):
+        geese.inflect(Case="Nom,Acc")
+    with pytest.raises(TypeError, match="Number must be a string, not int"):
+        geese.inflect(Number=1)
+
+
+def test_an_analysis_of_another_dictionary_has_no_forms():
+    lost = enmorph._enmorph._analysis("goosez", "goose", "NOUN", "Number=Plur", 1.0, "dictionary")
+    assert lost.forms() == []
+    with pytest.raises(FormNotFoundError, match="has no lexeme of 'goosez'"):
+        lost.inflect(Number="Sing")
+    # Nor has an analysis whose tag the dictionary has not
+    other = enmorph._enmorph._analysis("geese", "goose", "NOUN", "Number=Dual", 1.0, "dictionary")
+    assert other.forms() == []
+    # Without an analyzer the dictionary of the package is taken
+    found = enmorph._enmorph._analysis("geese", "goose", "NOUN", "Number=Plur", 1.0, "dictionary")
+    assert found.inflect(Number="Sing") == "goose"
+
+
+def test_pickle_keeps_the_analyzer(morph):
+    analyses = morph.analyze("geese") + morph.analyze("walks")
+    restored = pickle.loads(pickle.dumps(analyses))
+    assert restored == analyses
+    assert [form.word for form in restored[0].forms()][:2] == ["goose", "geese"]
+    assert restored[1].inflect(Tense="Past") == "walked"
+    # Analyses unpickled one by one share the analyzer of the package
+    singles = [pickle.loads(pickle.dumps(analysis)) for analysis in analyses]
+    assert singles == analyses
+    assert singles[0].inflect(Number="Sing") == "goose"
+    # The dictionary of the package is kept without its path: another environment takes its own
+    assert analyses[0].__reduce__()[1][6].__reduce__()[1] == (None, False)
+    assert Analyzer(morph.path, verify=True).analyze("geese")[0].__reduce__()[1][6].__reduce__()[
+        1
+    ] == (None, False)
+
+
+def test_pickled_analyses_keep_their_tables(morph):
+    analysis = first(morph, "travelled", "VERB")
+    forms = analysis.forms()
+    assert all(pickle.loads(pickle.dumps(form)).forms() == forms for form in forms)
+    # A pickle without the table, or with the table of another dictionary, finds it on first use
+    state = analysis.__reduce__()[1]
+    fields, other = (*state[:6], morph), state[7] ^ (1 << 32)
+    for restored in [fields, (*fields, other)]:
+        analysis = enmorph._enmorph._analysis(*restored)
+        assert analysis.inflect(VerbForm="Ger") == "travelling"
+        assert analysis.forms() == forms
+        # ... and pickle keeps it once found
+        assert pickle.loads(pickle.dumps(analysis)).__reduce__()[1][7] == state[7]
+    # Until then pickle keeps none
+    assert enmorph._enmorph._analysis(*fields).__reduce__()[1][7] is None
+    rule = morph.analyze("Qzxw")[0]
+    assert pickle.loads(pickle.dumps(rule)).inflect(Number="Sing") == "Qzxw"
+
+
+def test_pickle_takes_the_analyzer_of_a_file(morph, tmp_path):
+    path = tmp_path / "en.dict"
+    path.write_bytes(morph.path.read_bytes())
+    own = Analyzer(path)
+    analyses = own.analyze_many(["geese", "walks", "children"] * 100)
+    data = pickle.dumps(analyses)
+    # A list keeps the analyzer once, and its path as a string
+    assert data.count(str(path).encode()) == 1
+    assert b"pathlib" not in data
+    restored = pickle.loads(data)
+    assert restored == analyses
+    assert restored[0][0].__reduce__()[1][6].__reduce__()[1] == (str(path), False)
+    assert restored[0][0].inflect(Number="Sing") == "goose"
+    # Another pickle takes the same analyzer while its analyses live
+    again = pickle.loads(pickle.dumps(own.analyze("walks")[0]))
+    assert again.__reduce__()[1][6] is restored[0][0].__reduce__()[1][6]
+    # A verified analyzer is restored verified
+    verified = pickle.loads(pickle.dumps(Analyzer(path, verify=True).analyze("geese")[0]))
+    assert verified.__reduce__()[1][6].__reduce__()[1] == (str(path), True)
+    # The analyses of a file that is gone come with the dictionary of the package
+    gone = tmp_path / "gone.dict"
+    gone.write_bytes(morph.path.read_bytes())
+    data = pickle.dumps(Analyzer(gone).analyze_many(["geese"]))
+    gc.collect()
+    gone.unlink()
+    restored = pickle.loads(data)[0][0]
+    assert restored.__reduce__()[1][6].__reduce__()[1] == (None, False)
+    assert restored.inflect(Number="Sing") == "goose"
+    # And so do those of a file that no longer loads
+    damaged = tmp_path / "damaged.dict"
+    damaged.write_bytes(morph.path.read_bytes())
+    data = pickle.dumps(Analyzer(damaged).analyze_many(["geese"]))
+    gc.collect()
+    damaged.write_bytes(b"not a dictionary, long enough to have a header")
+    assert pickle.loads(data)[0][0].inflect(Number="Sing") == "goose"
+
+
+def test_inflection_from_threads(morph):
+    analyses = morph.analyze_many(["walks", "geese", "travelled"] * 100)
+    expected = [[form.word for form in words[0].forms()] for words in analyses]
+
+    def work(words):
+        return [[form.word for form in analyses[0].forms()] for analyses in words]
+
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(work, [analyses] * 8))
+        # Analyses made in a thread inflect in another
+        made = list(pool.map(morph.analyze, ["geese"] * 8))
+    assert all(result == expected for result in results)
+    assert {analyses[0].inflect(Number="Sing") for analyses in made} == {"goose"}
+
+
+def test_analyses_of_many_analyzers_in_a_thread(morph):
+    # A thread keeps the handles of a few analyzers: the analyses of more still have their own
+    analyzers = [Analyzer() for _ in range(6)]
+    analyses = [analyzer.analyze("geese")[0] for analyzer in analyzers]
+    assert [analysis.inflect(Number="Sing") for analysis in analyses] == ["goose"] * 6
+    del analyzers
+    assert analyses[0].forms()[0].word == "goose"
