@@ -300,6 +300,11 @@ def test_rules_weigh_the_analyses_of_the_dictionary(morph, token, lemma, pos):
     assert len(analyses) > 1
 
 
+def test_lemmas_of_am_and_pm(morph):
+    tokens = ["a.m.", "A.M.", "a.m", "AM", "p.m.", "P.M.", "PM"]
+    assert morph.lemmatize(tokens) == ["a.m."] * 4 + ["p.m."] * 3
+
+
 def test_shares_of_the_rules(morph):
     def shares(token):
         return [(a.lemma, a.pos, round(a.prob, 3), a.source) for a in morph.analyze(token)]

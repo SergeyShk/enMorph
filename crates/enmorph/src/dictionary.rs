@@ -50,17 +50,16 @@ pub struct Entry {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Analysis {
-    /// The word form as the dictionary spells it, in lower case; the token for an analysis of the
-    /// rules
+    /// The word form as the dictionary spells it, in lower case; for an analysis of the rules, the
+    /// token in its original case
     pub word: String,
-    /// The lemma in the case of its entry: `American`, `I`; a name of the rules as written
+    /// The lemma in the case of its entry: `American`, `I`
     pub lemma: String,
     /// Number of the UD tag for `Dictionary::ud_tag`
     pub ud: u16,
-    /// Share of the analysis among the analyses of the word, by the counts of a treebank and the
-    /// rules; for a word it did not see equal, unless it saw the word in another spelling or the
-    /// verbs of the form in other forms. An analysis of the dictionary that a rule replaces stays
-    /// with zero
+    /// Share of the analysis among the analyses of the word, by the counts of treebanks; for a word
+    /// they did not see equal, unless they saw the word in another spelling or the verbs of the
+    /// form in other forms
     pub prob: f64,
     /// Where the analysis comes from
     pub source: Source,

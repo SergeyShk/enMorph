@@ -159,7 +159,7 @@ Exceptions:
 is_known(word)
 ```
 
-Whether the dictionary has the word form; as with `analyze`, case does not matter. Tokens of the rules, such as numbers, are not in the dictionary.
+Whether the dictionary has the word form; as with `analyze`, case does not matter. The rules do not count: `1,000` has analyses, but the dictionary does not have it.
 
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |

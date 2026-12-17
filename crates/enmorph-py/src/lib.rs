@@ -60,7 +60,7 @@ fn interned(tag: Tag) -> &'static Tag {
 ///
 /// Attributes:
 ///     word (str): The word form as the dictionary spells it, in lower case; for an analysis of
-///         the rules, the token as written
+///         the rules, the token in its original case
 ///     lemma (str): The lemma in the case of its entry: "American", "I"
 ///     pos (str): The part of speech of Universal Dependencies
 ///     feats (dict[str, str]): The Universal Dependencies features

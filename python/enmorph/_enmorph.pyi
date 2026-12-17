@@ -15,7 +15,7 @@ class Analysis:
 
     @property
     def word(self) -> str:
-        """The word form as the dictionary spells it, in lower case; for a rule, the token as written"""
+        """The word form as the dictionary spells it, in lower case; for a rule, the token in its case"""
 
     @property
     def lemma(self) -> str:

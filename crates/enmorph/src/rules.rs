@@ -312,13 +312,7 @@ impl Rules {
         }
         let mut analyses = found;
         if let Some((lemma, tag, share)) = abbreviation(token) {
-            let abbreviation = row(lemma, tag, 1.0);
-            if !analyses
-                .iter()
-                .any(|analysis| same(analysis, &abbreviation))
-            {
-                analyses = merge(analyses, vec![abbreviation], share);
-            }
+            analyses = merge(analyses, vec![row(lemma, tag, 1.0)], share);
         }
         if roman(token) {
             analyses = merge(analyses, vec![row(token, Tag::Roman, 1.0)], ROMAN);
@@ -441,7 +435,7 @@ impl Rules {
 }
 
 /// The analyses take `1 - share` and the rows of a rule `share` by their own shares, alone if
-/// there are no analyses; equal analyses are summed
+/// there are no analyses; a row takes the place of an equal analysis with the sum of their shares
 fn merge(mut analyses: Vec<Analysis>, rows: Vec<Analysis>, share: f64) -> Vec<Analysis> {
     if analyses.is_empty() {
         return rows;
@@ -453,7 +447,13 @@ fn merge(mut analyses: Vec<Analysis>, rows: Vec<Analysis>, share: f64) -> Vec<An
     for mut row in rows {
         row.prob *= share / total;
         match analyses.iter_mut().find(|analysis| same(analysis, &row)) {
-            Some(analysis) => analysis.prob += row.prob,
+            // The rule keeps its lemma: `a.m.`, not `A.M.` of the dictionary
+            Some(analysis) => {
+                *analysis = Analysis {
+                    prob: analysis.prob + row.prob,
+                    ..row
+                }
+            }
             None => analyses.push(row),
         }
     }
@@ -853,13 +853,15 @@ mod tests {
         let rules = Rules::new(&mut tags).unwrap();
         (rules.analyze(token, found, &tags).into_iter())
             .map(|analysis| {
-                let known = dictionary.contains(&(analysis.lemma.clone(), analysis.ud));
-                assert_eq!(analysis.entry.is_some(), known, "{token} {analysis:?}");
-                if !known {
-                    assert_eq!(
-                        (analysis.word.as_str(), analysis.source),
-                        (token, Source::Rule)
-                    );
+                match analysis.source {
+                    Source::Dictionary => {
+                        let known = (analysis.lemma.clone(), analysis.ud);
+                        assert!(dictionary.contains(&known), "{token} {analysis:?}");
+                        assert!(analysis.entry.is_some(), "{token} {analysis:?}");
+                    }
+                    Source::Rule => {
+                        assert_eq!((analysis.word.as_str(), analysis.entry), (token, None));
+                    }
                 }
                 let tag = tags.get(analysis.ud).unwrap();
                 let prob = (analysis.prob * 1e6).round() / 1e6;
@@ -1117,6 +1119,24 @@ mod tests {
         }
         let am = analyze("AM", &[("be", "AUX", &[], 0.7), ("AM", "NOUN", SING, 0.3)]);
         assert_eq!(am[0].0, "a.m.");
+        // The lemma of the rule replaces the one of the dictionary in another case
+        let found: &[Known] = &[
+            ("p.m.", "NOUN", SING, 0.9),
+            ("P.M.", "NOUN", SING, 0.07),
+            ("P.M.", "PROPN", SING, 0.03),
+        ];
+        for token in ["p.m.", "P.M."] {
+            assert_eq!(
+                analyze(token, found)[0],
+                row("p.m.", "NOUN", "Number=Sing", 1.0),
+                "{token}"
+            );
+        }
+        let found: &[Known] = &[("A.M.", "NOUN", SING, 0.98), ("a.m.", "ADV", &[], 0.02)];
+        assert_eq!(
+            analyze("a.m.", found)[0],
+            row("a.m.", "NOUN", "Number=Sing", 1.0)
+        );
         for token in ["am", "Am", "pm", "Pm"] {
             assert!(abbreviation(token).is_none(), "{token}");
         }
@@ -1132,7 +1152,7 @@ mod tests {
         assert_eq!(analyze("w/", &[]), one("with", "ADP", "Abbr=Yes"));
         assert_eq!(analyze("b/c", &[]), one("because", "SCONJ", "Abbr=Yes"));
         assert_eq!(analyze("btw", &[]), one("btw", "ADV", ""));
-        // A row that the dictionary has is not added
+        // A row that the dictionary has takes its place
         let found: &[Known] = &[(
             "September",
             "PROPN",
