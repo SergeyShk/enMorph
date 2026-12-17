@@ -25,6 +25,18 @@ def test_metadata():
     assert "morphological analyzer" in enmorph.__description__
     assert "__version__" in enmorph.__all__
     assert enmorph.__all__ == sorted(enmorph.__all__)
+    # The type of the description of a dictionary is imported on first use
+    assert enmorph.DictionaryInfo.__required_keys__ == {"word_forms", "checksum"}
+    with pytest.raises(AttributeError, match="has no attribute 'Analyse'"):
+        enmorph.Analyse  # noqa: B018
+
+
+def test_dictionary_licenses_match():
+    root, crate = (
+        ROOT / "LICENSE-DICTIONARY.txt",
+        ROOT / "crates/enmorph-dict-en/LICENSE-DICTIONARY.txt",
+    )
+    assert root.read_bytes() == crate.read_bytes()
 
 
 def test_version_matches_metadata():
@@ -38,6 +50,10 @@ def test_crate_version():
     with (ROOT / "pyproject.toml").open("rb") as file:
         package = tomllib.load(file)["project"]["version"]
     assert crate == re.sub(r"\.dev(\d+)$", r"-dev.\1", package)
+    # The dictionary format changes with the core: enmorph requires the dictionary of its version
+    with (ROOT / "crates" / "enmorph" / "Cargo.toml").open("rb") as file:
+        dictionary = tomllib.load(file)["dependencies"]["enmorph-dict-en"]["version"]
+    assert dictionary == f"={crate}"
 
 
 def test_extension():
@@ -46,7 +62,9 @@ def test_extension():
 
 
 def test_package_data():
-    assert (Path(enmorph.__file__).parent / "py.typed").is_file()
+    package = Path(enmorph.__file__).parent
+    assert (package / "py.typed").is_file()
+    assert (package / "data" / "en.dict").is_file()
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="uv builds the wheel")
@@ -69,14 +87,14 @@ def test_wheel_contents(tmp_path):
     assert ("-abi3-" in wheel.name) != bool(sysconfig.get_config_var("Py_GIL_DISABLED"))
     with zipfile.ZipFile(wheel) as archive:
         names = set(archive.namelist())
-    assert "enmorph/py.typed" in names
+    assert {"enmorph/py.typed", "enmorph/data/en.dict"} <= names
     modules = [
         name for name in names if re.fullmatch(r"enmorph/_enmorph(\.[\w-]+)?\.(so|pyd)", name)
     ]
     assert len(modules) == 1
     assert all(name.startswith(("enmorph/", "enmorph-")) for name in names)
     licenses = {name.rsplit("/", 1)[1] for name in names if "/licenses/" in name}
-    assert licenses == {"LICENSE.txt", "THIRD-PARTY-NOTICES.txt"}
+    assert licenses == {"LICENSE.txt", "LICENSE-DICTIONARY.txt", "THIRD-PARTY-NOTICES.txt"}
 
 
 @pytest.mark.skipif(shutil.which("cargo") is None, reason="cargo reads the crates")

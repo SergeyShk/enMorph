@@ -9,6 +9,8 @@ build/
 target/
 python/enmorph/*.so
 python/enmorph/*.pyd
+python/enmorph/data/*.dict
+crates/enmorph-dict-en/en.dict
 
 # Environments
 .venv/

@@ -1,0 +1,603 @@
+"""
+Export of the English entries of Wiktionary into the text table for the `enmorph-build` builder
+
+Description:
+    The snapshot of the entries of the English edition (`wiktionary_snapshot.py`) lies in a
+    dataset on Hugging Face and is checked by SHA-256. Every entry and every form of its table
+    become rows "lemma, part of speech, form, features, kind, place" in the terms of Universal
+    Dependencies (`conventions.py`); the builder joins the rows of one lemma and part of speech
+    into a lexeme. The lemma keeps the case of its entry (`American`, `I`), the form is in lower
+    case. The kind is `variant` for a word that spells another one (`sympathise` of
+    `sympathize`) or a rare form, `old` for an archaic, obsolete, dated or nonstandard form
+    (`spake`, `runneth`) and `_` for a main form; the place is the number of the row in the
+    table of its lexeme, the headword first, `_` for a row that only another entry gives. Only
+    the standard library is needed.
+
+Example:
+    uv run python scripts/export_wiktionary.py target/wiktionary
+    uv run python scripts/export_wiktionary.py target/wiktionary --snapshot \
+        en-wiktionary-20261030.jsonl.xz
+"""
+
+import argparse
+import hashlib
+import http.client
+import json
+import lzma
+import time
+import unicodedata
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Iterable, Iterator
+from pathlib import Path
+from typing import Any
+
+import conventions
+
+Entry = dict[str, Any]
+SourceRow = tuple[str, str, str, str, str, int | None]
+
+LICENSE = "CC BY-SA 4.0"
+# The dump of en.wiktionary.org extracted by wiktextract on 2026-10-30 (kaikki.org)
+SNAPSHOT = (
+    "en-wiktionary-20261030.jsonl.xz",
+    "https://huggingface.co/datasets/SergeyShk/enmorph-wiktionary/resolve/da8ce1dc600975b3bb742e47da325a59b32b468c/en-wiktionary-20261030.jsonl.xz",
+    "4933b3b0b9c0e12946f6b2d231f88d983e0e470060bb325833858813205dd8e2",
+)
+ATTEMPTS = 4
+PAUSE = 5
+
+PARTS_OF_SPEECH = {
+    "adj": "ADJ",
+    "adv": "ADV",
+    "article": "DET",
+    "conj": "SCONJ",
+    "det": "DET",
+    "intj": "INTJ",
+    "name": "PROPN",
+    "noun": "NOUN",
+    "num": "NUM",
+    "particle": "INTJ",
+    "postp": "ADV",
+    "prep": "ADP",
+    "pron": "PRON",
+    "verb": "VERB",
+}
+PERSONS = {"first-person": "1", "second-person": "2", "third-person": "3"}
+INFINITIVE = "VerbForm=Inf"
+IMPERATIVE = "Mood=Imp|VerbForm=Fin"
+# Agreement of the finite forms as the treebank gives it: the base form is no third person
+# singular, `you` takes the singular
+PRESENT = (("Sing", "1"), ("Sing", "2"), ("Plur", "1"), ("Plur", "3"))
+PAST = (("Sing", "1"), ("Sing", "2"), ("Sing", "3"), ("Plur", "1"), ("Plur", "3"))
+PRESENT_PARTICIPLE = ("Tense=Pres|VerbForm=Part", "VerbForm=Ger")
+PAST_PARTICIPLE = ("Tense=Past|VerbForm=Part", "Tense=Past|VerbForm=Part|Voice=Pass")
+# Tags of a row of a table or a sense that names a form
+INFLECTION = {
+    "comparative",
+    "first-person",
+    "gerund",
+    "imperative",
+    "indicative",
+    "infinitive",
+    "participle",
+    "past",
+    "plural",
+    "present",
+    "second-person",
+    "singular",
+    "superlative",
+    "third-person",
+}
+# Tags of a form or a sense of an older or a nonstandard language
+OLD = {
+    "archaic",
+    "colloquial",
+    "dated",
+    "dialectal",
+    "hypercorrect",
+    "nonstandard",
+    "obsolete",
+    "poetic",
+    "proscribed",
+}
+# Tags of a form that another form with the same features usually replaces
+RARE = {"rare", "uncommon"}
+WORD_SIGNS = {".", "-", "'"}
+MAX_WORD = 64
+# More rows than a table of an entry has: the places of the rows of further etymologies follow
+TABLE_ROWS = 10_000
+ORDINAL = "English ordinal numbers"
+FRACTIONAL = "English fractional numbers"
+
+
+def sha256(path: Path) -> str:
+    """
+    SHA-256 of a file
+
+    Arguments:
+        path (Path): The file
+
+    Returns:
+        str: The digest in hexadecimal
+    """
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        while chunk := file.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def download(url: str, path: Path, digest: str) -> Path:
+    """
+    Downloading a file with its checksum checked; a network failure, 429 or 5xx is retried
+
+    Arguments:
+        url (str): Address of the file
+        path (Path): Where to save it
+        digest (str): SHA-256 of the file
+
+    Returns:
+        Path: Path to the file
+
+    Raises:
+        ValueError: If no attempt gave a file with the expected checksum
+    """
+    if path.exists() and sha256(path) == digest:
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    errors = []
+    for attempt in range(ATTEMPTS):
+        time.sleep(PAUSE * attempt)
+        try:
+            with urllib.request.urlopen(url, timeout=300) as response, path.open("wb") as out:
+                while chunk := response.read(1 << 20):
+                    out.write(chunk)
+        except urllib.error.HTTPError as err:
+            errors.append(f"{err.code}")
+            if err.code != 429 and err.code < 500:
+                break
+            continue
+        except (OSError, http.client.HTTPException) as err:
+            errors.append(str(err))
+            continue
+        if sha256(path) == digest:
+            return path
+        errors.append("checksum mismatch")
+    path.unlink(missing_ok=True)
+    raise ValueError(f"{url}: {', '.join(errors)}")
+
+
+def clean(word: str) -> str | None:
+    """
+    A word as the dictionary keeps it: NFC, in its case
+
+    Arguments:
+        word (str): Word of an entry or a table
+
+    Returns:
+        str | None: The word, or `None` if it is no single word: tables hold phrases
+        (`more free`), references hold comments
+    """
+    word = unicodedata.normalize("NFC", word)
+    valid = (
+        len(word) <= MAX_WORD
+        and not word.startswith("-")
+        and not word.endswith("-")
+        and any(char.isalpha() for char in word)
+        and all(char.isalnum() or char in WORD_SIGNS for char in word)
+    )
+    return word if valid else None
+
+
+def finite(tense: str, cells: Iterable[tuple[str, str]]) -> list[str]:
+    """
+    Features of finite forms of the indicative
+
+    Arguments:
+        tense (str): `Pres` or `Past`
+        cells (Iterable[tuple[str, str]]): Numbers and persons
+
+    Returns:
+        list[str]: The features in CoNLL-U notation
+    """
+    return [
+        f"Mood=Ind|Number={number}|Person={person}|Tense={tense}|VerbForm=Fin"
+        for number, person in cells
+    ]
+
+
+def verb_features(tags: set[str]) -> list[str]:
+    """
+    Universal Dependencies features of a verb form
+
+    Description:
+        A form without person and number stands for all of them: `walked` is the past of every
+        person, `walk` the present of all but the third person singular. A present participle
+        is also a gerund and a past participle is also passive, as the treebank tells them
+        apart by the context. The subjunctive is left to the table of closed classes
+
+    Arguments:
+        tags (set[str]): Tags of the form in wiktextract
+
+    Returns:
+        list[str]: The features in CoNLL-U notation; none for a form the treebank has not
+    """
+    if "infinitive" in tags:
+        return [INFINITIVE]
+    if "subjunctive" in tags:
+        return []
+    if "imperative" in tags:
+        return [IMPERATIVE] if "past" not in tags else []
+    if "participle" in tags or "gerund" in tags:
+        if "past" in tags:
+            return list(PAST_PARTICIPLE)
+        return list(PRESENT_PARTICIPLE) if "present" in tags or "gerund" in tags else []
+    persons = {person for tag, person in PERSONS.items() if tag in tags}
+    numbers = {number for number in ("Sing", "Plur") if number.lower() + "ular" in tags}
+    numbers |= {"Plur"} if "plural" in tags else set()
+    if "past" in tags:
+        cells = PAST
+    elif "present" in tags and (persons or numbers):
+        cells = (*PRESENT, ("Sing", "3"))
+    else:
+        return []
+    return finite(
+        "Past" if "past" in tags else "Pres",
+        (
+            (number, person)
+            for number, person in cells
+            if (not persons or person in persons) and (not numbers or number in numbers)
+        ),
+    )
+
+
+def features(pos: str, tags: set[str]) -> list[str]:
+    """
+    Features of a form of a part of speech by the tags of a row of a table or a sense with
+    `form_of`
+
+    Arguments:
+        pos (str): Part of speech
+        tags (set[str]): Tags in wiktextract
+
+    Returns:
+        list[str]: The features in CoNLL-U notation; none if the tags name no form of the part
+        of speech
+    """
+    if pos == "VERB":
+        return verb_features(tags)
+    if pos in ("NOUN", "PROPN"):
+        if "plural" in tags:
+            return ["Number=Plur"]
+        return ["Number=Sing"] if "singular" in tags else []
+    if pos in ("ADJ", "ADV"):
+        if "comparative" in tags:
+            return ["Degree=Cmp"]
+        return ["Degree=Sup"] if "superlative" in tags else []
+    return []
+
+
+def lemma_features(pos: str, word: str, tags: set[str], numeral: str | None) -> list[str]:
+    """
+    Features of a headword as the lemma of a sense
+
+    Arguments:
+        pos (str): Part of speech
+        word (str): The headword
+        tags (set[str]): Tags of the sense
+        numeral (str | None): `Ord` for an ordinal number, `Frac` for a fraction
+
+    Returns:
+        list[str]: The features in CoNLL-U notation; none for a numeral in digits or a letter,
+        which the analyzer reads by its rules. A plural-only noun is a plurale tantum
+        (`clothes`)
+    """
+    combined = "Combi" if any(char.isdigit() for char in word) else "Word"
+    # Either tag alone comes from the head of the entry (`money`, plural `monies`)
+    plural = {"plural", "plural-normally"} <= tags
+    number = "Ptan" if "plural-only" in tags else "Plur" if plural else "Sing"
+    if pos == "VERB":
+        return [INFINITIVE, IMPERATIVE, *finite("Pres", PRESENT)]
+    if pos == "NOUN" and numeral == "Frac":
+        return [f"NumForm={combined}|NumType=Frac|Number={number}"]
+    if pos in ("NOUN", "PROPN"):
+        return [f"Number={number}"]
+    if pos == "ADJ" and numeral:
+        return [f"Degree=Pos|NumForm={combined}|NumType={numeral}"]
+    if pos == "ADJ":
+        return ["Degree=Pos"]
+    if pos == "ADV" and numeral:
+        return [f"NumForm={combined}|NumType={numeral}"]
+    if pos == "ADV":
+        return ["Degree=Pos" if word in conventions.GRADED_ADVERBS else "_"]
+    if pos == "NUM":
+        letters = sum(char.isalpha() for char in word)
+        return ["NumForm=Word|NumType=Card"] if letters > 1 and word.isalpha() else []
+    return ["_"]
+
+
+def kind_of(tags: set[str], kind: str = "_") -> str:
+    """
+    Kind of a row by its tags
+
+    Arguments:
+        tags (set[str]): Tags of a row of a table or a sense
+        kind (str): Kind of the row without such tags
+
+    Returns:
+        str: `old` for an older or nonstandard form, `variant` for a rare one, else `kind`
+    """
+    if tags & OLD:
+        return "old"
+    return "variant" if tags & RARE and kind == "_" else kind
+
+
+def is_table_row(tags: set[str]) -> bool:
+    """
+    Whether a row of the table of an entry is a form of its paradigm
+
+    Arguments:
+        tags (set[str]): Tags of the row
+
+    Returns:
+        bool: Whether all its tags name a form, a style or a region: an alternative spelling,
+        an abbreviation, a humorous or a suppletive form is no row of the paradigm (`able` of
+        `can`)
+    """
+    return bool(tags & INFLECTION) and all(
+        tag in INFLECTION or tag in OLD or tag in RARE or tag[:1].isupper() for tag in tags
+    )
+
+
+def is_modal(entry: Entry, modals: set[str]) -> bool:
+    """
+    Whether an entry of a verb is a modal verb that the table of closed classes has as AUX
+
+    Arguments:
+        entry (Entry): Entry of the snapshot
+        modals (set[str]): Forms of the modal verbs of the table
+
+    Returns:
+        bool: Whether its headword is such a verb with no present participle, or with only
+        senses of an auxiliary: the verb `to can` has `canning`, the modal `can` has none
+    """
+    if entry["word"] not in modals:
+        return False
+    participle = any(
+        {"participle", "present"} <= set(tags) and is_table_row(set(tags))
+        for _, tags in entry["forms"]
+    )
+    own = [set(sense["tags"]) for sense in entry["senses"] if not sense["form_of"]]
+    return not participle or all(tags & {"auxiliary", "modal"} for tags in own)
+
+
+def form_of_lemmas(targets: list[str]) -> list[str]:
+    """
+    Lemmas of a sense with `form_of`
+
+    Arguments:
+        targets (list[str]): The words the sense refers to
+
+    Returns:
+        list[str]: The lemmas; `better` is the comparative of `good and well`
+    """
+    return [
+        lemma for target in targets[:1] for name in target.split(" and ") if (lemma := clean(name))
+    ]
+
+
+def entry_rows(
+    entry: Entry, modals: set[str], ordinals: set[str], etymology: int
+) -> Iterator[SourceRow]:
+    """
+    Rows of one entry
+
+    Description:
+        A sense with `form_of` and the tags of a form gives the word as that form of its lemma
+        (`ran` of `run`); a sense with `alt_of` makes the word a lemma that spells another word
+        (`sympathise` of `sympathize`), any other sense a lemma of its own. The forms of the
+        table belong to an entry with a sense of either kind, of the kind of its senses. A modal
+        verb is left out (`is_modal`), misspellings too
+
+    Arguments:
+        entry (Entry): Entry of the snapshot
+        modals (set[str]): Forms of the modal verbs of the table of closed classes
+        ordinals (set[str]): Ordinal numbers in lower case
+        etymology (int): Number of the entries of the same word and part of speech before it
+
+    Returns:
+        Iterator[SourceRow]: Lemma, part of speech, form, features, kind, place in the table
+    """
+    word, pos = clean(entry["word"]), PARTS_OF_SPEECH.get(entry["pos"])
+    if word is None or pos is None or (pos == "VERB" and is_modal(entry, modals)):
+        return
+    form, start = word.lower(), etymology * TABLE_ROWS
+    ordinal = "Ord" if form in ordinals else None
+    forms = [(name, set(tags)) for name, tags in entry["forms"]]
+    # A verb with a conjugation table has its base form in rows of the table
+    conjugated = any("infinitive" in tags for _, tags in forms)
+    kinds = set()
+    for sense in entry["senses"]:
+        tags = set(sense["tags"])
+        if "misspelling" in tags:
+            continue
+        cells = features(pos, tags) if sense["form_of"] else []
+        if cells:
+            for lemma in form_of_lemmas(sense["form_of"]):
+                for feats in cells:
+                    yield lemma, pos, form, feats, kind_of(tags), None
+            continue
+        kind = kind_of(tags, "variant" if sense["alt_of"] else "_")
+        kinds.add(kind)
+        if pos == "VERB" and conjugated:
+            continue
+        # `third` is an ordinal adjective and a fractional noun
+        fraction = FRACTIONAL in sense.get("categories", ()) and (pos == "NOUN" or not ordinal)
+        numeral = "Frac" if fraction else ordinal
+        for feats in lemma_features(pos, word, tags, numeral):
+            yield word, pos, form, feats, kind, start
+    if not kinds:
+        return
+    lexeme = "_" if "_" in kinds else "variant" if "variant" in kinds else "old"
+    # A table may repeat a suppletive form without the tag (`able` of `can`)
+    suppletive = {name for name, tags in forms if "suppletive" in tags}
+    for place, (name, tags) in enumerate(forms, start=start + 1):
+        inflected = clean(name)
+        if inflected is None or name in suppletive or not is_table_row(tags):
+            continue
+        if pos == "NUM" and "plural" in tags:
+            yield word, "NOUN", inflected.lower(), "Number=Plur", kind_of(tags, lexeme), place
+        for feats in features(pos, tags):
+            yield word, pos, inflected.lower(), feats, kind_of(tags, lexeme), place
+
+
+def snapshot_entries(path: Path) -> Iterator[Entry]:
+    """
+    Entries of the snapshot
+
+    Arguments:
+        path (Path): File of the snapshot
+
+    Returns:
+        Iterator[Entry]: The entries
+    """
+    with lzma.open(path, "rt", encoding="utf-8") as lines:
+        for line in lines:
+            yield json.loads(line)
+
+
+def ordinal_numbers(entries: Iterable[Entry]) -> set[str]:
+    """
+    Ordinal numbers: words with a sense of an ordinal number in any entry (`first` has it in
+    the entry of the noun)
+
+    Arguments:
+        entries (Iterable[Entry]): Entries of the snapshot
+
+    Returns:
+        set[str]: The words in lower case; letters, which name ordinals too, are left out
+    """
+    return {
+        entry["word"].lower()
+        for entry in entries
+        if len(entry["word"]) > 1
+        and any(ORDINAL in sense.get("categories", ()) for sense in entry["senses"])
+    }
+
+
+def better(kind: str, other: str) -> str:
+    """
+    The kind of a row that two sources give
+
+    Arguments:
+        kind (str): One kind
+        other (str): Another kind
+
+    Returns:
+        str: A main form for either source, else a variant, else an old form
+    """
+    return min(kind, other, key=["_", "variant", "old"].index)
+
+
+def rows(
+    source: Callable[[], Iterable[Entry]], table: set[conventions.Row]
+) -> tuple[dict[conventions.Row, str], dict[conventions.Row, int]]:
+    """
+    Rows of the snapshot with their kinds and their places in the tables of their lexemes
+
+    Arguments:
+        source (Callable[[], Iterable[Entry]]): The entries of a snapshot, read twice
+        table (set[conventions.Row]): Rows of the table of closed classes
+
+    Returns:
+        tuple[dict[conventions.Row, str], dict[conventions.Row, int]]: Lemma, part of speech,
+        form and features in CoNLL-U notation with the kind; the places of the rows of tables
+    """
+    ordinals = ordinal_numbers(source())
+    modals = conventions.modals(table)
+    kinds: dict[conventions.Row, str] = {}
+    places: dict[conventions.Row, int] = {}
+    # Entries of one headword go in the order of their etymologies, the main one first
+    etymologies: dict[tuple[str, str], int] = {}
+    for entry in source():
+        headword = (entry["word"], entry["pos"])
+        etymology = etymologies.get(headword, 0)
+        etymologies[headword] = etymology + 1
+        for lemma, pos, form, feats, kind, place in entry_rows(entry, modals, ordinals, etymology):
+            # A letter has no forms and is no form: `as` is no plural of `a` in the treebank, `i`
+            # of `wheelstanding` is an error of a table
+            if min(len(lemma), len(form)) == 1 and form != lemma.lower():
+                continue
+            row = (lemma, pos, form, feats)
+            kinds[row] = better(kind, kinds.get(row, kind))
+            if place is not None:
+                places[row] = min(place, places.get(row, place))
+    return kinds, places
+
+
+def rank(row: conventions.Row, places: dict[conventions.Row, int]) -> str:
+    """
+    Place of a row of the export in the table of its lexeme
+
+    Arguments:
+        row (conventions.Row): The row
+        places (dict[conventions.Row, int]): The places of `rows`
+
+    Returns:
+        str: The place, `_` for a row that no table of its lexeme has; an auxiliary has the
+        place of its verb and a name of a noun the place of the noun
+    """
+    lemma, pos, form, feats = row
+    source = {"AUX": "VERB", "PROPN": "NOUN"}.get(pos, pos)
+    place = places.get(row, places.get((lemma, source, form, feats)))
+    return "_" if place is None else str(place)
+
+
+def export(output: Path, snapshot: Path | None = None) -> int:
+    """
+    Writing the table and the description of its sources
+
+    Arguments:
+        output (Path): Directory of the export
+        snapshot (Path | None): A copy of the snapshot on disk, checked by its SHA-256 as a
+            download; `None` to download it
+
+    Returns:
+        int: Number of rows
+
+    Raises:
+        ValueError: If the copy is not the snapshot of the export
+    """
+    name, url, digest = SNAPSHOT
+    if snapshot is None:
+        path = download(url, output / "raw" / name, digest)
+    elif sha256(snapshot) == digest:
+        path = snapshot
+    else:
+        raise ValueError(f"{snapshot}: not the snapshot {name} with SHA-256 {digest}")
+    table = conventions.closed_classes()
+    kinds, places = rows(lambda: snapshot_entries(path), table)
+    kinds = conventions.apply(kinds, table)
+    output.mkdir(parents=True, exist_ok=True)
+    with (output / "lexemes.tsv").open("w", encoding="utf-8", newline="\n") as out:
+        out.writelines(
+            "\t".join((*row, kinds[row], rank(row, places))) + "\n" for row in sorted(kinds)
+        )
+    meta = {
+        "source": "Wiktionary",
+        "snapshot": name,
+        "sha256": digest,
+        "license": LICENSE,
+        "closed_classes": "UD_English-EWT r2.19, training part",
+    }
+    (output / "meta.json").write_text(json.dumps(meta, sort_keys=True), encoding="utf-8")
+    return len(kinds)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=(__doc__ or "").strip().splitlines()[0])
+    parser.add_argument("output", type=Path, help="directory of the export")
+    parser.add_argument("--snapshot", type=Path, help="copy of the snapshot on disk")
+    args = parser.parse_args()
+    print(export(args.output, args.snapshot))

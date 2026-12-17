@@ -1,0 +1,16 @@
+The dictionary of enMorph (en.dict) is built from:
+
+- the English entries of the English Wiktionary (https://en.wiktionary.org), by the Wiktionary
+  contributors, from the dump of 2026-10-01 as extracted by wiktextract (https://kaikki.org;
+  snapshot: https://huggingface.co/datasets/SergeyShk/enmorph-wiktionary), licensed under the
+  Creative Commons Attribution-ShareAlike 4.0 International License (CC BY-SA 4.0);
+- the table of closed classes (data/closed-classes.tsv), reviewed after UD English EWT, and the
+  counts of analyses from its training part (https://github.com/UniversalDependencies/UD_English-EWT),
+  release 2.19, licensed under the Creative Commons Attribution-ShareAlike 4.0 International License
+  (CC BY-SA 4.0).
+
+The enMorph dictionary is an adaptation of these data and is distributed under the Creative Commons
+Attribution-ShareAlike 4.0 International License (CC BY-SA 4.0):
+https://creativecommons.org/licenses/by-sa/4.0/
+
+The enMorph code is distributed under the MIT License (LICENSE.txt).

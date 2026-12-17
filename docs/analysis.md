@@ -1,0 +1,57 @@
+# Word analysis
+
+An analysis is an `Analysis` object returned by the `analyze` and `analyze_many` methods of the [analyzer](analyzer.md): the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features, the probability and the source of the analysis. Analyses are immutable; they can be compared (the probability takes no part in the comparison), put into sets and pickled.
+
+=== "Code"
+
+    ``` python
+    from enmorph import Analyzer
+
+    morph = Analyzer()
+    analysis = morph.analyze("Geese")[0]
+    analysis.word, analysis.lemma, analysis.pos, analysis.feats, analysis.prob, analysis.source
+    ```
+
+=== "Result"
+
+    ```
+    ('geese', 'goose', 'NOUN', {'Number': 'Plur'}, 1.0, 'dictionary')
+    ```
+
+## Attributes { #attributes }
+
+| Attribute | Type | Description |
+| :-------- | :--- | :---------- |
+| `word` | `str` | The word form as the dictionary spells it, in lower case |
+| `lemma` | `str` | The lemma in the case of its entry: `American`, `I`, `NASA` |
+| `pos` | `str` | UD part of speech: `NOUN`, `VERB`, `ADJ`, `DET`, `ADP` and so on |
+| `feats` | `dict[str, str]` | UD features: `{"Number": "Plur"}`; a new dictionary each time, changing it does not change the analysis |
+| `prob` | `float` | Share of the analysis among the analyses of the word; it sums to 1 over all of them |
+| `source` | `str` | Where the analysis comes from: `"dictionary"` - the word form is in the dictionary |
+
+## Parts of speech and features { #ud }
+
+Parts of speech, features and lemmas follow the [Universal Dependencies](https://universaldependencies.org/u/pos/) guidelines and, where they are silent, the conventions of the treebank [UD English EWT](https://github.com/UniversalDependencies/UD_English-EWT), so the output can be compared with spaCy, Stanza and other UD tools:
+
+- determiners, pronouns, prepositions, conjunctions and auxiliaries have the lemmas and features of EWT: `me` is `I` with `Case=Acc`, `his` is `PRON` with `Poss=Yes`, `those` is a form of `that`, `n't` is `not`, `'ll` and `wo` are `will`;
+- `be`, `have` and `do` have both `AUX` and `VERB` analyses, modal verbs are `AUX` with `VerbForm=Fin`;
+- a past participle has two analyses, with `Voice=Pass` and without, and a participle used as an adjective is also an `ADJ` with itself as the lemma (`broken`);
+- a finite verb has `Mood`, `Tense`, `Person` and `Number` (`went` is the past of `go` in every person), a proper name has `Number`, and its lemma has a capital letter: `london` and `London` are `London`, `nasa` is `NASA`.
+
+If the part of speech of a word depends on context, the word has all of them: `that` is `SCONJ`, `PRON` and `DET`, `to` is `PART` and `ADP`, `walks` is `VERB` and `NOUN`.
+
+## Order of analyses { #order }
+
+Analyses go from the most probable to the least. `prob` is the share of an analysis among the analyses of the word, by how often the training part of UD English EWT has it. For a word the treebank has not seen, the shares are equal and the order is a guess by the ending of the word and the most common features; a form of several verbs that the treebank has seen in other forms gets shares by the frequency of the verbs instead.
+
+=== "Code"
+
+    ``` python
+    [(a.lemma, a.pos, round(a.prob, 3)) for a in morph.analyze("better")][:3]
+    ```
+
+=== "Result"
+
+    ```
+    [('good', 'ADJ', 0.761), ('well', 'ADV', 0.223), ('better', 'NOUN', 0.005)]
+    ```

@@ -14,5 +14,6 @@ name = "_enmorph"
 crate-type = ["cdylib"]
 
 [dependencies]
-enmorph = { path = "../enmorph" }
+# The module reads the dictionary file of the package, not the one of the crate enmorph-dict-en
+enmorph = { path = "../enmorph", default-features = false }
 pyo3 = { version = "0.30.1", features = ["abi3-py311"] }

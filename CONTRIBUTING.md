@@ -15,10 +15,11 @@ git clone https://github.com/SergeyShk/enMorph.git
 cd enMorph
 
 make deps                   # create the environment, install all dependencies and build the Rust module
+make dictionary             # build the dictionary from the snapshot of Wiktionary and the counts of the treebank
 uv run pre-commit install   # hooks: linters on commit, tests on push
 ```
 
-The Rust module is built when the package is installed into the environment; `uv run` rebuilds it when the files of `crates/` or `Cargo.toml` change. The full list of commands is in `make help`.
+The Rust module is built when the package is installed into the environment; `uv run` rebuilds it when the files of `crates/` or `Cargo.toml` change. The dictionary `python/enmorph/data/en.dict` is not in git: `make dictionary` downloads the snapshot of the English entries of Wiktionary (a dataset on Hugging Face, checked by SHA-256) and turns it into a table with `scripts/export_wiktionary.py`, takes the counts of analyses from the training part of UD English EWT with `scripts/export_ud.py` (a pinned commit, checked by SHA-256) and builds the file with `crates/enmorph-build`. The full list of commands is in `make help`.
 
 ## Checks
 
@@ -39,7 +40,7 @@ CI runs the same on Python 3.11-3.15 and the free-threaded 3.14t and 3.15t (Linu
 - **One topic per pull request.** Unrelated changes go separately.
 - **Tests.** New code is covered by tests: Rust code by the tests in `crates/`, the Python API by the tests in `tests/`, Python coverage stays at 90% or higher.
 - **Documentation.** A change of the API comes with its page in `docs/`. Examples in docstrings and the documentation show the actual output.
-- **Compatibility.** Changes to the Python API, the analyses or the dictionary format come with an explanation in the pull request description: it goes into the release notes.
+- **Compatibility.** Changes to the Python API, the analyses or the dictionary format come with an explanation in the pull request description: it goes into the release notes. A change of the dictionary format raises its version in `crates/enmorph/src/format.rs`.
 - **Style.** Python code is formatted with ruff and its types are checked with mypy; Rust code is formatted with rustfmt and passes clippy without warnings (`make format`, `make lint`). Docstrings are in English in the project format (`Description`, `Arguments`, `Returns`, `Raises`, `Example`). Comments do not repeat what the code says.
 - **Commits.** Messages in English, imperative mood: "Add ...", "Fix ...", "Remove ...".
 
@@ -47,12 +48,15 @@ The pull request description answers two questions: what was done and why. If it
 
 ## Repository layout
 
-- `crates/enmorph/` - the analyzer core in Rust, published on crates.io.
+- `crates/enmorph/` - the analyzer core in Rust: the dictionary format, the builder (feature `build`) and the analysis; published on crates.io.
+- `crates/enmorph-dict-en/` - the crate with the dictionary for `enmorph` (feature `bundled`): the file is not in git, `build.rs` takes `python/enmorph/data/en.dict`, and without it builds an empty dictionary only with `ENMORPH_EMPTY_DICTIONARY=1` from `.cargo/config.toml`; published on crates.io.
+- `crates/enmorph-build/` - the builder of the dictionary from the table of the export and the counts of the treebank, not published.
 - `crates/enmorph-py/` - the Python module `enmorph._enmorph` built with PyO3, not published separately.
 - `python/enmorph/` - the Python package.
 - `tests/` - tests of the Python package.
 - `docs/` - MkDocs (Material) documentation, `mkdocs.yml` - its navigation.
-- `scripts/` - `smoke.py` checks the installed package before publishing, `notices.py` writes the licenses of the crates.
+- `data/` - the table of closed classes (determiners, pronouns, prepositions, conjunctions, auxiliaries) after UD English EWT.
+- `scripts/` - `wiktionary_snapshot.py` makes the snapshot of Wiktionary, `export_wiktionary.py` and `export_ud.py` export it and the counts of the treebank, `conventions.py` holds the conventions of the dictionary, `smoke.py` checks the installed package before publishing, `notices.py` writes the licenses of the crates.
 - `.github/workflows/` - CI (`ci.yml`), publishing (`publish.yml`), documentation (`docs.yml`).
 
 The sdist is made of the files tracked by git (`sdist-generator = "git"`), so that `maturin build --locked` works on it with all the members of the workspace in place. It can only be made inside a git checkout: `uv build` and `python -m build` fail on an unpacked source archive, while `pip install` and `maturin build` of the sdist work anywhere.

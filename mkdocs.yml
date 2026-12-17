@@ -8,6 +8,8 @@ nav:
       - About: index.md
       - Installation: installation.md
       - Authors: authors.md
+    - Analyzer: analyzer.md
+    - Word analysis: analysis.md
 
 theme:
   name: material

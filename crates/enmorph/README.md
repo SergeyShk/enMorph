@@ -3,8 +3,42 @@
 Fast English morphological analyzer written in Rust, the core of the
 [enMorph](https://github.com/SergeyShk/enMorph) library for Python.
 
-Work in progress: the crate holds no analyzer yet.
+- The analyses of a word form by a dictionary built from Wiktionary and a treebank, the most probable first: the lemma,
+  the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features.
+- Case does not matter, and a lemma keeps the case of its entry: `NASA`, `I`.
+- The dictionary is mapped into memory or read from the data of the program without copies.
+
+## Installation
+
+```toml
+[dependencies]
+enmorph = "0.1"
+```
+
+The dictionary is in the crate [`enmorph-dict-en`](https://crates.io/crates/enmorph-dict-en), used through the feature
+`bundled` (on by default). Without it the dictionary is read from a file:
+
+```rust,ignore
+let dictionary = enmorph::Dictionary::open("en.dict")?;
+```
+
+## Example
+
+```rust,no_run
+use enmorph::Dictionary;
+
+fn main() -> Result<(), enmorph::Error> {
+    let dictionary = Dictionary::bundled()?;
+    for analysis in dictionary.analyze("mice") {
+        let tag = dictionary.ud_tag(analysis.ud).unwrap();
+        println!("{} {} {} {:.2}", analysis.lemma, tag.pos(), tag.feats_string(), analysis.prob);
+    }
+    assert_eq!(dictionary.analyze("Went")[0].lemma, "go");
+    Ok(())
+}
+```
 
 ## License
 
-The code is distributed under the [MIT](https://github.com/SergeyShk/enMorph/blob/master/LICENSE.txt) license.
+The code is distributed under the [MIT](https://github.com/SergeyShk/enMorph/blob/master/LICENSE.txt) license. The
+dictionary is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).

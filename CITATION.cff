@@ -17,5 +17,6 @@ keywords:
   - lemmatization
   - inflection
   - universal dependencies
+  - wiktionary
   - rust
 abstract: "enMorph is a morphological analyzer of English with a Rust core and a Python API: for a word form it finds the analyses in a dictionary - the lemma, the part of speech and the Universal Dependencies features - and gives the forms of a lexeme by their features. Work in progress."

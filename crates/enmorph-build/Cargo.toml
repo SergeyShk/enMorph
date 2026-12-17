@@ -1,0 +1,13 @@
+[package]
+name = "enmorph-build"
+description = "Builder of the dictionary of enMorph from the export of Wiktionary and the counts of a treebank"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+enmorph = { path = "../enmorph", default-features = false, features = ["build"] }
