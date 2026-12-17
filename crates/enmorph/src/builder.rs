@@ -124,8 +124,21 @@ fn more_frequent(more: u32, less: u32) -> bool {
 }
 
 /// Puts first in every cell of a table the form that texts have more often than every other form
-/// of the cell beyond chance
-fn frequent_first(rows: &mut [Row]) {
+/// of the cell beyond chance. A form counts in all the cells of its slot, as texts split the
+/// counts of a cell by person, number and voice: `stuck` once in each is `stuck` thrice
+fn frequent_first(rows: &mut [Row], pos: &str) {
+    let counts: Vec<u32> = rows
+        .iter()
+        .map(|row| {
+            let own = slot(pos, row.feats);
+            (rows.iter())
+                .filter(|other| other.word == row.word && slot(pos, other.feats) == own)
+                .fold(0, |sum: u32, other| sum.saturating_add(other.count))
+        })
+        .collect();
+    for (row, count) in rows.iter_mut().zip(counts) {
+        row.count = count;
+    }
     let mut start = 0;
     while start < rows.len() {
         let end = start
@@ -145,6 +158,27 @@ fn frequent_first(rows: &mut [Row]) {
         }
         start = end;
     }
+}
+
+/// Slot of a form in its paradigm: the verb form, tense and mood of a verb, the number of a noun or
+/// a name, the degree of an adjective or an adverb, all the features of another word
+fn slot<'a>(pos: &str, feats: &'a str) -> [Option<&'a str>; 3] {
+    let names: &[&str] = match pos {
+        "VERB" | "AUX" => &["VerbForm", "Tense", "Mood"],
+        "NOUN" | "PROPN" => &["Number"],
+        "ADJ" | "ADV" => &["Degree"],
+        _ => return [Some(feats), None, None],
+    };
+    let mut slot = [None; 3];
+    for (value, name) in slot.iter_mut().zip(names) {
+        *value = feature(feats, name);
+    }
+    slot
+}
+
+/// Value of the feature `name` in features in CoNLL-U notation
+fn feature<'a>(feats: &'a str, name: &str) -> Option<&'a str> {
+    (feats.split('|')).find_map(|feat| feat.strip_prefix(name)?.strip_prefix('='))
 }
 
 /// Order of the values of features in a paradigm: a form without a feature goes first, an unknown
@@ -271,8 +305,8 @@ impl Builder {
     }
 
     /// Sets how often texts have an added form with its lemma and features: of the forms of a
-    /// lexeme with the same features one that texts have more often than the others beyond chance
-    /// goes first
+    /// lexeme with the same features one that texts have more often than the others beyond chance,
+    /// counted in all the cells of its slot (the persons of a past tense), goes first
     pub fn set_count(
         &mut self,
         lemma: &str,
@@ -336,7 +370,7 @@ impl Builder {
                 });
             }
             rows.sort_by(|a, b| a.order().cmp(&b.order()));
-            frequent_first(&mut rows);
+            frequent_first(&mut rows, pos);
             // The lemma is the first form of a table, its capitals a flag; a lemma that is no form
             // of its lexeme in any of these cases stays a form only for analyses
             let lower = lemma.to_lowercase();
@@ -509,12 +543,7 @@ impl<T: Clone + Eq + std::hash::Hash> Interned<T> {
 
 /// Place of features in a paradigm: the ranks of the values of `FEATURE_ORDER`, then the features
 fn paradigm_key(feats: &str) -> ([usize; FEATURE_ORDER.len()], &str) {
-    let value = |name: &str| {
-        feats
-            .split('|')
-            .find_map(|feat| feat.strip_prefix(name)?.strip_prefix('='))
-    };
-    let ranks = FEATURE_ORDER.map(|(name, values)| match value(name) {
+    let ranks = FEATURE_ORDER.map(|(name, values)| match feature(feats, name) {
         None => 0,
         Some(value) => values
             .iter()

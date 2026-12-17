@@ -9,7 +9,8 @@ Description:
     only the AUX of the table, `more`, `most`, `less` and `least` are lemmas of their own,
     quantifiers are adjectives, an ordinal adjective is also an adverb and a noun with a
     capital is also a name. A row is "lemma, part of speech, form in lower case, features in
-    CoNLL-U notation"; the rows go with their kinds: `_`, `variant` or `old`.
+    CoNLL-U notation"; the rows go with their kinds: `_`, `variant` or `old`. Misspellings,
+    abbreviations and contractions are variants of the full forms.
 """
 
 from pathlib import Path
@@ -36,6 +37,9 @@ QUANTIFIERS = {
     ("such", "such", "Pos"),
 }
 MULTIPLICATIVES = {"once", "thrice", "twice"}
+# Parts of negative contractions that are no words alone: `ai` of ain't, `ca` of can't, `sha` of
+# shan't, `wo` of won't
+CLIPPED = {"ai", "ca", "sha", "wo"}
 # Adverbs with `Degree=Pos` in the English guidelines of UD (en/feat/Degree)
 GRADED_ADVERBS = {
     "badly",
@@ -243,6 +247,44 @@ def with_table(rows: dict[Row, str], table: set[Row]) -> dict[Row, str]:
     return kept | dict.fromkeys(table, "_")
 
 
+def shortened(row: Row) -> bool:
+    """
+    Whether a row is a misspelling, an abbreviation or a contraction of another form
+
+    Arguments:
+        row (Row): The row
+
+    Returns:
+        bool: Whether it has `Typo=Yes` or `Abbr=Yes` (`m`, `thru`) or is a contraction of a
+        verb or a pronoun (`'m`, `'ve`, `'s` of `let's`, `ai`, `ca`, `wo`)
+    """
+    lemma, pos, form, feats = row
+    if {"Typo", "Abbr"} & parse_features(feats).keys():
+        return True
+    return (
+        pos in ("AUX", "PRON", "VERB")
+        and form != lemma.lower()
+        and not lemma.startswith("'")
+        and (form.startswith("'") or form in CLIPPED)
+    )
+
+
+def variants(rows: dict[Row, str]) -> dict[Row, str]:
+    """
+    Misspellings, abbreviations and contractions as variants of the full forms: `am` goes before
+    `m` and `'m` in the table of `be`
+
+    Arguments:
+        rows (dict[Row, str]): The rows and their kinds
+
+    Returns:
+        dict[Row, str]: The rows and their kinds
+    """
+    return {
+        row: "variant" if kind == "_" and shortened(row) else kind for row, kind in rows.items()
+    }
+
+
 def apply(rows: dict[Row, str], table: set[Row]) -> dict[Row, str]:
     """
     Rows of Wiktionary in the conventions of the dictionary
@@ -254,4 +296,4 @@ def apply(rows: dict[Row, str], table: set[Row]) -> dict[Row, str]:
     Returns:
         dict[Row, str]: The rows and their kinds
     """
-    return with_table(names(ordinals(degrees(verbs(rows, table)))), table)
+    return variants(with_table(names(ordinals(degrees(verbs(rows, table)))), table))
