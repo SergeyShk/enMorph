@@ -5,7 +5,9 @@ Fast English morphological analyzer written in Rust, the core of the
 
 - The analyses of a word form by a dictionary built from Wiktionary and a treebank, the most probable first: the lemma,
   the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features.
-- Case does not matter, and a lemma keeps the case of its entry: `NASA`, `I`.
+- The dictionary finds a word in any case, and a lemma keeps the case of its entry: `NASA`, `I`. Rules analyze signs,
+  numbers, abbreviations, addresses and names by the shape of a token and weigh the analyses of a word with a capital
+  by the case of their lemmas: `May` is the month first.
 - The dictionary is mapped into memory or read from the data of the program without copies.
 
 ## Installation

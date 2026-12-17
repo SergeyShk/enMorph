@@ -15,7 +15,7 @@ class Analysis:
 
     @property
     def word(self) -> str:
-        """The word form as the dictionary spells it, in lower case"""
+        """The word form as the dictionary spells it, in lower case; for a rule, the token as written"""
 
     @property
     def lemma(self) -> str:
@@ -35,7 +35,7 @@ class Analysis:
 
     @property
     def source(self) -> str:
-        """Where the analysis comes from: "dictionary\""""
+        """Where the analysis comes from: "dictionary" or "rule\""""
 
     def __copy__(self) -> Analysis: ...
     def __deepcopy__(self, _memo: object) -> Analysis: ...

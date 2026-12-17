@@ -11,6 +11,7 @@ use crate::format::{
     self, CAPITAL, HAS_PROBABILITIES, LEMMA_ONLY, Layout, MAX_LIST, OLD, PROBABILITY_SCALE, Slice,
     Storage, Strings, UD_BITS, UPPER, VARIANT,
 };
+use crate::rules::Rules;
 use crate::ud::{UdTag, UdTags};
 
 /// Where an analysis comes from
@@ -19,13 +20,17 @@ use crate::ud::{UdTag, UdTags};
 pub enum Source {
     /// The word form is in the dictionary
     Dictionary,
+    /// A rule gives the analysis by the shape of a token: a sign, a number, an abbreviation, a
+    /// name
+    Rule,
 }
 
 impl Source {
-    /// Name of the source: `dictionary`
+    /// Name of the source: `dictionary` or `rule`
     pub fn as_str(self) -> &'static str {
         match self {
             Source::Dictionary => "dictionary",
+            Source::Rule => "rule",
         }
     }
 }
@@ -45,18 +50,21 @@ pub struct Entry {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Analysis {
-    /// The word form as the dictionary spells it, in lower case
+    /// The word form as the dictionary spells it, in lower case; the token for an analysis of the
+    /// rules
     pub word: String,
-    /// The lemma in the case of its entry: `American`, `I`
+    /// The lemma in the case of its entry: `American`, `I`; a name of the rules as written
     pub lemma: String,
     /// Number of the UD tag for `Dictionary::ud_tag`
     pub ud: u16,
-    /// Share of the analysis among the analyses of the word, by the counts of a treebank; for a
-    /// word it did not see equal, unless it is a form of several verbs it saw in other forms
+    /// Share of the analysis among the analyses of the word, by the counts of a treebank and the
+    /// rules; for a word it did not see equal, unless it saw the word in another spelling or the
+    /// verbs of the form in other forms. An analysis of the dictionary that a rule replaces stays
+    /// with zero
     pub prob: f64,
     /// Where the analysis comes from
     pub source: Source,
-    /// The form of the inflection table
+    /// The form of the inflection table; none for an analysis of the rules
     pub entry: Option<Entry>,
 }
 
@@ -78,6 +86,8 @@ pub struct Dictionary {
     /// Start of every inflection table in `tables`
     table_offsets: Vec<u32>,
     words: Map<Slice>,
+    /// The rules with the UD tags of their analyses
+    rules: Rules,
 }
 
 impl std::fmt::Debug for Dictionary {
@@ -156,12 +166,15 @@ impl Dictionary {
             suffixes: Strings::read(bytes(&layout.suffixes))?,
             words: automaton(&storage, &layout.words)?,
             table_offsets: Vec::new(),
+            rules: Rules::default(),
             layout,
             storage: Arc::clone(&storage),
         };
         dictionary.check_paradigms()?;
         dictionary.table_offsets = dictionary.check_tables()?;
         dictionary.check_records()?;
+        dictionary.rules = Rules::new(&mut dictionary.ud)
+            .ok_or_else(|| Error::Format("no room for the UD tags of the rules".into()))?;
         Ok(dictionary)
     }
 
@@ -216,11 +229,21 @@ impl Dictionary {
         self.ud.iter()
     }
 
-    /// Analyses of a word form, the most probable first. Case does not matter, and a word is found
-    /// only as written otherwise: `cafe` is not `café`. A word that the dictionary does not have
-    /// has no analyses
+    /// Analyses of a word form, the most probable first. The dictionary finds a word in any case
+    /// and only as written otherwise: `cafe` is not `café`, while a typographic apostrophe is `'`
+    /// (`don’t`). Rules analyze a token by its shape: signs, numbers, ordinals and decades in
+    /// digits, Roman numerals, abbreviations, addresses, a word with a capital or in capitals that
+    /// the dictionary does not have (`Qzxw`); they weigh the analyses of a word with a capital by
+    /// the case of their lemmas (`May` is the month first) and add a name to them. A token that
+    /// none of them fits has no analyses (`qzxw`)
     pub fn analyze(&self, word: &str) -> Vec<Analysis> {
-        let Some((key, offset)) = self.lookup(&normalized(word)) else {
+        let word = normalized(word);
+        self.rules.analyze(&word, self.found(&word), &self.ud)
+    }
+
+    /// Analyses of a normalized word form in the dictionary
+    fn found(&self, word: &str) -> Vec<Analysis> {
+        let Some((key, offset)) = self.lookup(word) else {
             return Vec::new();
         };
         let Some((records, probabilities)) = analyses_at(self.records(), offset) else {
@@ -258,7 +281,7 @@ impl Dictionary {
         analyses
     }
 
-    /// Whether the dictionary has the word form: whether `analyze` finds it
+    /// Whether the dictionary has the word form: whether `analyze` finds it there, not by the rules
     pub fn is_known(&self, word: &str) -> bool {
         self.lookup(&normalized(word)).is_some()
     }
@@ -598,16 +621,22 @@ fn walk(fst: &fst::raw::Fst<Slice>) -> bool {
 
 /// A query in the terms of the dictionary: invisible characters are dropped, a combining mark
 /// joins its letter (also the dotless `ı` that a PDF of LaTeX gives an `i` with a mark), a hyphen of
-/// Unicode is the hyphen-minus and a ligature of a PDF its letters (`ﬁne` is `fine`). Tokens of a
-/// text keep them
+/// Unicode is the hyphen-minus, a ligature of a PDF its letters (`ﬁne` is `fine`) and a typographic
+/// apostrophe of a word the straight one (`don’t` is `don't`), while a quotation mark alone stays.
+/// Tokens of a text keep them
 fn normalized(word: &str) -> Cow<'_, str> {
     if word.is_ascii()
-        || !word
-            .chars()
-            .any(|c| is_invisible(c) || is_hyphen(c) || ligature(c).is_some() || is_mark(c))
+        || !word.chars().any(|c| {
+            is_invisible(c)
+                || is_hyphen(c)
+                || ligature(c).is_some()
+                || is_mark(c)
+                || is_apostrophe(c)
+        })
     {
         return Cow::Borrowed(word);
     }
+    let in_word = word.chars().any(char::is_alphanumeric);
     let mut out = String::with_capacity(word.len());
     for c in word.chars() {
         if is_invisible(c) {
@@ -615,6 +644,10 @@ fn normalized(word: &str) -> Cow<'_, str> {
         }
         if is_hyphen(c) {
             out.push('-');
+            continue;
+        }
+        if in_word && is_apostrophe(c) {
+            out.push('\'');
             continue;
         }
         if let Some(letters) = ligature(c) {
@@ -663,6 +696,11 @@ fn is_invisible(c: char) -> bool {
 /// The hyphen and the non-breaking hyphen of Unicode
 fn is_hyphen(c: char) -> bool {
     matches!(c, '\u{2010}' | '\u{2011}')
+}
+
+/// The right and the left single quotation marks, which texts have for the apostrophe
+fn is_apostrophe(c: char) -> bool {
+    matches!(c, '\u{2019}' | '\u{2018}')
 }
 
 /// Combining marks, the letters that take each and the letters they make in the same order: the
@@ -717,6 +755,7 @@ mod tests {
         ("McDonald's", "PROPN", "mcdonald's", "Number=Sing"),
         ("x-ray", "NOUN", "x-ray", "Number=Sing"),
         ("fine", "ADJ", "fine", "Degree=Pos"),
+        ("not", "PART", "n't", "Polarity=Neg"),
     ];
 
     pub(crate) fn bytes() -> Vec<u8> {
@@ -876,9 +915,14 @@ mod tests {
     #[test]
     fn case_does_not_matter() {
         let dictionary = dictionary();
+        // Not to the lookup: the rules weigh the analyses of a word with a capital
         for word in ["HOUSES", "Houses", "hOuSeS"] {
-            assert_eq!(summary(&dictionary, word), summary(&dictionary, "houses"));
+            assert_eq!(dictionary.found(word), dictionary.found("houses"));
         }
+        assert_eq!(
+            summary(&dictionary, "hOuSeS"),
+            summary(&dictionary, "houses")
+        );
         assert_eq!(summary(&dictionary, "CAFÉS")[0].0, "cafés");
         assert_eq!(summary(&dictionary, "Me")[0].0, "me");
         assert!(dictionary.is_known("MICE"));
@@ -928,9 +972,92 @@ mod tests {
     }
 
     #[test]
+    fn typographic_apostrophes_of_words() {
+        let dictionary = dictionary();
+        for (word, straight) in [
+            ("n\u{2019}t", "n't"),
+            ("n\u{2018}t", "n't"),
+            ("N\u{2019}T", "N'T"),
+        ] {
+            assert_eq!(
+                summary(&dictionary, word),
+                summary(&dictionary, straight),
+                "{word}"
+            );
+        }
+        assert_eq!(summary(&dictionary, "n\u{2019}t")[0].0, "n't");
+        assert!(dictionary.is_known("mcdonald\u{2019}s"));
+        assert_eq!(normalized("\u{2018}em"), "'em");
+        // A quotation mark alone is no apostrophe
+        assert_eq!(normalized("\u{2019}"), "\u{2019}");
+        assert_eq!(normalized("\u{2018}\u{2019}"), "\u{2018}\u{2019}");
+    }
+
+    #[test]
+    fn rules_analyze_tokens_and_weigh_the_analyses_of_the_dictionary() {
+        let dictionary = dictionary();
+        let tagged = |word: &str| -> Vec<(String, String, String, String, Source)> {
+            (dictionary.analyze(word).into_iter())
+                .map(|analysis| {
+                    let tag = dictionary.ud_tag(analysis.ud).unwrap();
+                    assert_eq!(analysis.entry.is_none(), analysis.source == Source::Rule);
+                    (
+                        analysis.word,
+                        analysis.lemma,
+                        tag.pos().to_owned(),
+                        tag.feats_string(),
+                        analysis.source,
+                    )
+                })
+                .collect()
+        };
+        let row = |word: &str, lemma: &str, pos: &str, feats: &str| {
+            vec![(
+                word.into(),
+                lemma.into(),
+                pos.into(),
+                feats.into(),
+                Source::Rule,
+            )]
+        };
+        assert_eq!(tagged("Qzxw"), row("Qzxw", "Qzxw", "PROPN", "Number=Sing"));
+        assert_eq!(
+            tagged("O\u{2019}Qzxw"),
+            row("O'Qzxw", "O'Qzxw", "PROPN", "Number=Sing")
+        );
+        assert_eq!(tagged("\u{201C}"), row("\u{201C}", "\"", "PUNCT", ""));
+        assert_eq!(
+            tagged("1,000"),
+            row("1,000", "1000", "NUM", "NumForm=Digit|NumType=Card")
+        );
+        assert_eq!(Source::Rule.as_str(), "rule");
+        assert!(!dictionary.is_known("Qzxw"));
+        // A word with a capital keeps the analyses of the dictionary and gets a name
+        let houses = tagged("Houses");
+        let sources: Vec<Source> = houses.iter().map(|row| row.4).collect();
+        assert_eq!(
+            sources,
+            [Source::Dictionary, Source::Dictionary, Source::Rule]
+        );
+        assert_eq!(
+            (houses[2].1.as_str(), houses[2].2.as_str()),
+            ("House", "PROPN")
+        );
+        // Nothing fits a lowercase non-word
+        for token in ["qzx", "", "a b", "\u{AD}", "Q\u{FFFD}"] {
+            assert!(dictionary.analyze(token).is_empty(), "{token:?}");
+        }
+        // A dictionary without the tags of the rules gets them on loading
+        let empty = Dictionary::from_bytes(&Builder::new().build().unwrap()).unwrap();
+        assert_eq!(empty.ud_tags().len(), 23);
+        assert_eq!(empty.analyze("Qzxw")[0].lemma, "Qzxw");
+    }
+
+    #[test]
     fn counts_word_forms() {
-        // house, houses, mouse, mice, café, cafés, naïve, went, i, me, nasa, mcdonald's, x-ray, fine
-        assert_eq!(dictionary().len(), 14);
+        // house, houses, mouse, mice, café, cafés, naïve, went, i, me, nasa, mcdonald's, x-ray, fine,
+        // n't
+        assert_eq!(dictionary().len(), 15);
     }
 
     #[test]

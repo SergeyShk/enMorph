@@ -1,6 +1,8 @@
 //! English morphological analyzer: the analyses of a word form (lemma, part of speech and
 //! Universal Dependencies features), the most probable first. Word forms are kept in a finite
-//! state automaton, and their analyses are restored through paradigms
+//! state automaton, and their analyses are restored through paradigms; rules analyze signs,
+//! numbers, abbreviations, addresses and names by the shape of a token and weigh the analyses of a
+//! word with a capital
 //!
 //! ```no_run
 //! # #[cfg(feature = "bundled")] {
@@ -23,6 +25,7 @@ mod builder;
 mod dictionary;
 mod error;
 mod format;
+mod rules;
 mod ud;
 
 #[cfg(feature = "build")]

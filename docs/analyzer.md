@@ -4,7 +4,7 @@
 Analyzer(path=None, *, verify=False)
 ```
 
-Morphological analyzer: for a word form it finds all [analyses](analysis.md) in a dictionary built from Wiktionary - the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features - and orders them by probability. The dictionary is loaded when the analyzer is created.
+Morphological analyzer: for a word form it finds all [analyses](analysis.md) in a dictionary built from Wiktionary - the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features - and orders them by probability. Punctuation, numbers, abbreviations, addresses and names that the dictionary does not have are analyzed by rules. The dictionary is loaded when the analyzer is created.
 
 Exceptions:
 
@@ -50,7 +50,7 @@ The object keeps the absolute dictionary path in `path` of type `Path`, read-onl
 analyze(word)
 ```
 
-Analyses of the word form, the most probable first; the probabilities sum to 1. Case does not matter, and a word is found as written otherwise: `cafe` is not `café`. A word that the dictionary does not have, such as `qzxw`, has no analyses.
+Analyses of the word form, the most probable first; the probabilities sum to 1. The dictionary finds a word in any case and as written otherwise: `cafe` is not `café`, while the typographic apostrophe `’` is read as `'`. The case changes the order: `May` is first the month, `US` the country. A token that neither the dictionary nor the rules analyze, such as `qzxw`, has no analyses.
 
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |
@@ -64,6 +64,7 @@ Exceptions:
 
     ``` python
     [(a.lemma, a.pos, round(a.prob, 3)) for a in morph.analyze("walks")]
+    [(a.lemma, a.pos, a.source) for a in morph.analyze("Qzxw")]
     morph.analyze("qzxw")
     ```
 
@@ -71,6 +72,7 @@ Exceptions:
 
     ```
     [('walk', 'VERB', 0.79), ('walk', 'NOUN', 0.202), ('Walks', 'PROPN', 0.008)]
+    [('Qzxw', 'PROPN', 'rule')]
     []
     ```
 
@@ -135,13 +137,13 @@ Exceptions:
 === "Code"
 
     ``` python
-    morph.lemmatize(["The", "children", "went", "home"])
+    morph.lemmatize(["The", "children", "went", "home", "on", "Sept.", "4th"])
     ```
 
 === "Result"
 
     ```
-    ['the', 'child', 'go', 'home']
+    ['the', 'child', 'go', 'home', 'on', 'September', '4th']
     ```
 
 </div>
@@ -157,7 +159,7 @@ Exceptions:
 is_known(word)
 ```
 
-Whether the dictionary has the word form; as with `analyze`, case does not matter.
+Whether the dictionary has the word form; as with `analyze`, case does not matter. Tokens of the rules, such as numbers, are not in the dictionary.
 
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |
@@ -170,20 +172,20 @@ Exceptions:
 === "Code"
 
     ``` python
-    morph.is_known("Geese"), morph.is_known("qzxw")
+    morph.is_known("Geese"), morph.is_known("qzxw"), morph.is_known("1,000")
     ```
 
 === "Result"
 
     ```
-    (True, False)
+    (True, False, False)
     ```
 
 </div>
 
 ## Dictionary { #dictionary }
 
-The dictionary of the package is built from the English [Wiktionary](https://en.wiktionary.org) of October 2026: 1.06 million word forms of 769 thousand lexemes. Determiners, pronouns, prepositions, conjunctions and auxiliaries come from a table after the treebank [UD English EWT](https://github.com/UniversalDependencies/UD_English-EWT), whose conventions the lemmas and features follow ([Word analysis](analysis.md#ud)). The probabilities of analyses come from the training part of UD English EWT; word forms it does not have get equal shares, but for a form of several verbs that it has in other forms the shares follow the frequency of the verbs. The dictionary is distributed under the [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) license.
+The dictionary of the package is built from the English [Wiktionary](https://en.wiktionary.org) of October 2026: 1.06 million word forms of 769 thousand lexemes. Determiners, pronouns, prepositions, conjunctions and auxiliaries come from a table after the treebank [UD English EWT](https://github.com/UniversalDependencies/UD_English-EWT), whose conventions the lemmas and features follow ([Word analysis](analysis.md#ud)). The probabilities of analyses come from the training part of UD English EWT; word forms it does not have get equal shares, but a British or American spelling takes the counts of the other spelling, and for a form of several verbs that the treebank has in other forms the shares follow the frequency of the verbs. The rules take their shares from the training parts of UD English EWT and [UD English GUM](https://github.com/UniversalDependencies/UD_English-GUM). The dictionary is distributed under the [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) license.
 
 The property `dictionary_info` describes the dictionary of the analyzer: the source and its snapshot with its SHA-256, the license, the release of Universal Dependencies and the treebanks of the probabilities with their licenses, the number of word forms and the checksum of the file. Every access returns a new dict; its type for type checkers is `enmorph.DictionaryInfo`.
 

@@ -137,6 +137,34 @@ impl UdTags {
     pub fn iter(&self) -> impl ExactSizeIterator<Item = UdTag<'_>> {
         (0..self.len()).map(|number| self.tag(number))
     }
+
+    /// Number of the tag with the part of speech and the features in CoNLL-U order; a missing tag
+    /// is added. `None` if the table is full
+    pub fn find_or_add(&mut self, pos: &str, feats: &[(&str, &str)]) -> Option<u16> {
+        let found = self
+            .iter()
+            .position(|tag| tag.pos() == pos && tag.feats().eq(feats.iter().copied()));
+        if let Some(number) = found {
+            return u16::try_from(number).ok();
+        }
+        let number = u16::try_from(self.len()).ok()?;
+        let mut tag = vec![self.string(pos)?, u16::try_from(feats.len()).ok()?];
+        for &(name, value) in feats {
+            tag.extend([self.string(name)?, self.string(value)?]);
+        }
+        self.data.extend(tag);
+        self.bounds.push(u32::try_from(self.data.len()).ok()?);
+        Some(number)
+    }
+
+    /// Number of a string of the tags; a missing string is added
+    fn string(&mut self, text: &str) -> Option<u16> {
+        let at = match (0..self.strings.len()).find(|&at| self.strings.at(at) == text) {
+            Some(at) => at,
+            None => self.strings.push(text)?,
+        };
+        u16::try_from(at).ok()
+    }
 }
 
 #[cfg(test)]
@@ -168,6 +196,26 @@ mod tests {
             format!("{:?}", tags.get(1).unwrap()),
             r#"UdTag { pos: "VERB", feats: [] }"#
         );
+    }
+
+    #[test]
+    fn finds_and_adds_tags() {
+        let strings = table(&["NOUN", "Number", "Plur"]);
+        let mut tags = UdTags::read(strings, &[0, 1, 1, 2]).unwrap();
+        assert_eq!(tags.find_or_add("NOUN", &[("Number", "Plur")]), Some(0));
+        assert_eq!(tags.len(), 1);
+        let name = tags.find_or_add("PROPN", &[("Number", "Sing")]).unwrap();
+        assert_eq!(name, 1);
+        let tag = tags.get(name).unwrap();
+        assert_eq!(
+            (tag.pos(), tag.feats_string()),
+            ("PROPN", "Number=Sing".into())
+        );
+        // The strings of the table are kept once
+        assert_eq!(tags.strings.len(), 5);
+        assert_eq!(tags.find_or_add("PROPN", &[("Number", "Sing")]), Some(1));
+        assert_eq!(tags.find_or_add("NOUN", &[]), Some(2));
+        assert_eq!(tags.get(0).unwrap().feats_string(), "Number=Plur");
     }
 
     #[test]

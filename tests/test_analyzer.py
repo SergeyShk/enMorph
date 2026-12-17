@@ -122,7 +122,20 @@ def test_word_is_found_as_written(morph):
     assert lemmas(morph, "café") == ["café"]
     assert "café" not in lemmas(morph, "cafe")
     assert lemmas(morph, "naïve") == ["naïve"]
-    assert lemmas(morph, "Naïve") == ["naïve"]
+    assert morph.analyze("Naïve")[0].lemma == "naïve"
+
+
+def test_typographic_apostrophes(morph):
+    # An apostrophe of a word is looked up as the straight one, and the lemma has it
+    for word in ["n\u2019t", "\u2019s", "\u2019m", "\u2019re", "don\u2019t", "N\u2018T"]:
+        straight = word.replace("\u2019", "'").replace("\u2018", "'")
+        assert morph.analyze(word) == morph.analyze(straight), word
+        assert morph.is_known(word), word
+    assert [(a.word, a.lemma) for a in morph.analyze("n\u2019t")] == [("n't", "not")]
+    assert {a.lemma for a in morph.analyze("\u2019s")} == {"'s", "be", "have", "we"}
+    # A quotation mark alone is a sign of its own, with the plain sign as its lemma
+    quote = morph.analyze("\u2018")[0]
+    assert (quote.word, quote.lemma, quote.pos, quote.source) == ("\u2018", "'", "PUNCT", "rule")
 
 
 def test_hyphens_ligatures_and_invisible_characters(morph):
@@ -188,9 +201,18 @@ def test_probabilities(morph):
         assert sum(probs) == pytest.approx(1, abs=1e-12), word
     assert morph.analyze("geese")[0].prob == 1
     # The treebank has not this word: its analyses are equal and still ordered
-    probs = {round(a.prob, 6) for a in morph.analyze("colour")}
+    probs = {round(a.prob, 6) for a in morph.analyze("quern")}
     assert len(probs) == 1
-    assert morph.analyze("colour")[0].pos == "NOUN"
+    assert morph.analyze("quern")[0].pos == "NOUN"
+
+
+def test_spellings_of_regions(morph):
+    # A spelling the treebank has not seen takes the counts of the other one
+    def first(word):
+        return [(a.pos, a.feats, round(a.prob, 2)) for a in morph.analyze(word)][:3]
+
+    assert first("colour") == first("color")
+    assert first("colour")[0] == ("NOUN", {"Number": "Sing"}, 0.92)
 
 
 def test_table_of_closed_classes():
@@ -205,10 +227,113 @@ def test_table_of_closed_classes():
         assert names == sorted(names, key=str.lower), row
 
 
-@pytest.mark.parametrize("word", ["", " ", "qzxw", "\u00ad", "a b", "\x00", "\ud83d", "123"])
-def test_unknown_words(morph, word):
+@pytest.mark.parametrize("word", ["", " ", "qzxw", "\u00ad", "a b", "Qz xw", "\x00", "\ud83d"])
+def test_tokens_without_analyses(morph, word):
     assert morph.analyze(word) == []
     assert not morph.is_known(word)
+
+
+@pytest.mark.parametrize(
+    "token, lemma, pos, feats",
+    [
+        ("Qzxw", "Qzxw", "PROPN", {"Number": "Sing"}),
+        ("O\u2019Qzxw", "O'Qzxw", "PROPN", {"Number": "Sing"}),
+        ("Q.Z.", "Q.Z.", "PROPN", {"Number": "Sing"}),
+        (",", ",", "PUNCT", {}),
+        ("...", "...", "PUNCT", {}),
+        ("\u201c", '"', "PUNCT", {}),
+        ("\u2026", "...", "PUNCT", {}),
+        ("``", '"', "PUNCT", {}),
+        ("<", "<", "PUNCT", {}),
+        ("$", "$", "SYM", {}),
+        ("%", "%", "SYM", {"Number": "Sing"}),
+        ("@", "at", "SYM", {"Abbr": "Yes"}),
+        (":)", ":)", "SYM", {}),
+        (":D", ":D", "SYM", {}),
+        ("123", "123", "NUM", {"NumForm": "Digit", "NumType": "Card"}),
+        ("1,000", "1000", "NUM", {"NumForm": "Digit", "NumType": "Card"}),
+        ("3.14", "3.14", "NUM", {"NumForm": "Digit", "NumType": "Frac"}),
+        ("\u201972", "'72", "NUM", {"NumForm": "Digit", "NumType": "Card"}),
+        ("XIV", "XIV", "NUM", {"NumForm": "Roman", "NumType": "Card"}),
+        ("1990s", "1990s", "NOUN", {"Number": "Ptan", "NumForm": "Combi", "NumType": "Card"}),
+        ("80\u2019s", "80s", "NOUN", {"Number": "Ptan", "NumForm": "Combi", "NumType": "Card"}),
+        ("john.smith@example.com", "john.smith@example.com", "PROPN", {"Number": "Sing"}),
+        ("https://example.com/a", "https://example.com/a", "PROPN", {"Number": "Sing"}),
+        ("#tbt", "#tbt", "PROPN", {"Number": "Sing"}),
+        ("Report.PDF", "report.pdf", "NOUN", {"Number": "Sing"}),
+        ("Thur.", "Thursday", "PROPN", {"Abbr": "Yes", "Number": "Sing"}),
+        ("etc.", "etc.", "NOUN", {"Abbr": "Yes", "Number": "Plur"}),
+        ("w/", "with", "ADP", {"Abbr": "Yes"}),
+    ],
+)
+def test_rules(morph, token, lemma, pos, feats):
+    analyses = morph.analyze(token)
+    assert [(a.lemma, a.pos, a.feats, a.prob, a.source) for a in analyses] == [
+        (lemma, pos, feats, 1.0, "rule")
+    ]
+    # The word of an analysis of the rules is the token, with the straight apostrophe
+    assert analyses[0].word == token.replace("\u2019", "'")
+
+
+@pytest.mark.parametrize(
+    "token, lemma, pos",
+    [
+        ("May", "May", "PROPN"),
+        ("US", "US", "PROPN"),
+        ("II", "II", "NUM"),
+        ("Sept.", "September", "PROPN"),
+        ("AM", "a.m.", "NOUN"),
+        ("4th", "4th", "ADJ"),
+        ("'", "'", "PUNCT"),
+        ("/", "/", "SYM"),
+        ("thx", "thanks", "NOUN"),
+        ("etc", "etc.", "NOUN"),
+        ("Children", "child", "NOUN"),
+    ],
+)
+def test_rules_weigh_the_analyses_of_the_dictionary(morph, token, lemma, pos):
+    analyses = morph.analyze(token)
+    assert (analyses[0].lemma, analyses[0].pos) == (lemma, pos)
+    probs = [a.prob for a in analyses]
+    assert probs == sorted(probs, reverse=True)
+    assert sum(probs) == pytest.approx(1, abs=1e-12)
+    assert len(analyses) > 1
+
+
+def test_shares_of_the_rules(morph):
+    def shares(token):
+        return [(a.lemma, a.pos, round(a.prob, 3), a.source) for a in morph.analyze(token)]
+
+    assert shares("/") == [("/", "SYM", 0.692, "rule"), ("/", "PUNCT", 0.308, "rule")]
+    assert shares("4TH") == [
+        ("4th", "ADJ", 0.661, "rule"),
+        ("4th", "NOUN", 0.321, "rule"),
+        ("4th", "ADV", 0.018, "rule"),
+    ]
+    assert shares("QZXW") == [("QZXW", "PROPN", 0.646, "rule"), ("QZXW", "NOUN", 0.354, "rule")]
+    assert shares("Qzxws") == [("Qzxws", "PROPN", 0.778, "rule"), ("Qzxw", "PROPN", 0.222, "rule")]
+    assert shares("'")[0] == ("'", "PUNCT", 0.84, "rule")
+    # A rule of share one leaves the analyses of the dictionary with zero
+    assert shares("Sept.") == [
+        ("September", "PROPN", 1.0, "rule"),
+        ("Sept.", "PROPN", 0.0, "dictionary"),
+    ]
+    # A word with a capital may be a name
+    assert shares("Geese") == [
+        ("goose", "NOUN", 0.858, "dictionary"),
+        ("Goose", "PROPN", 0.142, "rule"),
+    ]
+    # Lowercase days and months and lowercase am are words
+    for token in ["sun", "feb", "am", "pm"]:
+        assert "rule" not in {a.source for a in morph.analyze(token)}, token
+
+
+def test_sources(morph):
+    assert {a.source for a in morph.analyze("walks")} == {"dictionary"}
+    assert {a.source for a in morph.analyze("Qzxw")} == {"rule"}
+    # A word with a capital keeps the analyses of the dictionary and may get a name
+    assert {a.source for a in morph.analyze("Geese")} == {"dictionary", "rule"}
+    assert not morph.is_known("Qzxw")
 
 
 def test_is_known(morph):
@@ -230,11 +355,14 @@ def test_analyze_many(morph):
 
 
 def test_lemmatize(morph):
-    assert morph.lemmatize(["MICE", "Qzxw", "went", "Americans"]) == [
+    # A name of the rules keeps its case, a word without analyses comes back in lower case
+    assert morph.lemmatize(["MICE", "Qzxw", "went", "Americans", "1,000", "Qz xw"]) == [
         "mouse",
-        "qzxw",
+        "Qzxw",
         "go",
         "American",
+        "1000",
+        "qz xw",
     ]
     assert morph.lemmatize(iter(["walks"])) == ["walk"]
     assert morph.lemmatize([]) == []
@@ -325,6 +453,11 @@ def test_analysis_equality_and_hash(morph):
     assert hash(first) == hash(second)
     assert first != morph.analyze("child")[0]
     assert first != "children"
+    # The source takes part in the comparison
+    fields = ("Qzxw", "Qzxw", "PROPN", "Number=Sing", 1.0)
+    rule = morph.analyze("Qzxw")[0]
+    assert rule == enmorph._enmorph._analysis(*fields, "rule")
+    assert rule != enmorph._enmorph._analysis(*fields, "dictionary")
     assert len({first, second}) == 1
 
 
@@ -338,8 +471,9 @@ def test_analysis_repr(morph):
     assert "prob=1.23457e-07," in repr(tiny)
 
 
-def test_analysis_pickle_and_copy(morph):
-    analysis = morph.analyze("walks")[0]
+@pytest.mark.parametrize("word", ["walks", "Qzxw"])
+def test_analysis_pickle_and_copy(morph, word):
+    analysis = morph.analyze(word)[0]
     for clone in [
         pickle.loads(pickle.dumps(analysis)),
         copy.copy(analysis),
@@ -348,6 +482,7 @@ def test_analysis_pickle_and_copy(morph):
         assert clone == analysis
         assert clone.feats == analysis.feats
         assert clone.prob == analysis.prob
+        assert clone.source == analysis.source
 
 
 def test_analysis_cannot_be_made_with_an_unknown_source():
