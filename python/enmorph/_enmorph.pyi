@@ -5,9 +5,12 @@ from typing import final
 
 from ._types import DictionaryInfo
 
-__all__ = ["Analysis", "Analyzer", "__version__"]
+__all__ = ["Analysis", "Analyzer", "FormNotFoundError", "__version__"]
 
 __version__: str
+
+class FormNotFoundError(LookupError):
+    """The lexeme has no form with the requested features"""
 
 @final
 class Analysis:
@@ -37,6 +40,12 @@ class Analysis:
     def source(self) -> str:
         """Where the analysis comes from: "dictionary" or "rule\""""
 
+    def forms(self) -> list[Analysis]:
+        """Forms of the lexeme"""
+
+    def inflect(self, **feats: str) -> str:
+        """The form with the given features"""
+
     def __copy__(self) -> Analysis: ...
     def __deepcopy__(self, _memo: object) -> Analysis: ...
 
@@ -47,11 +56,16 @@ def _analysis(
     feats: str,
     prob: float,
     source: str,
+    analyzer: Analyzer | None = None,
+    entry: int | None = None,
 ) -> Analysis:
     """Restores an analysis from pickle"""
 
 def _analyzer(path: str | PathLike[str], verify: bool = False) -> Analyzer:
     """Restores an analyzer from pickle"""
+
+def _analyses_analyzer(path: str | PathLike[str] | None = None, verify: bool = False) -> Analyzer:
+    """Restores the analyzer of analyses from pickle"""
 
 @final
 class Analyzer:

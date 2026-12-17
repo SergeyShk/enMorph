@@ -4,7 +4,7 @@
 # Author: Sergey Shkarin <kouki.sergey@gmail.com>
 # URL: <https://github.com/SergeyShk/enMorph>
 
-from ._enmorph import Analysis, Analyzer, __version__
+from ._enmorph import Analysis, Analyzer, FormNotFoundError, __version__
 
 # typing takes longer to import than the package: the types are imported on first use
 TYPE_CHECKING = False
@@ -25,4 +25,4 @@ Requires Python 3.11 or newer"""
 __author__ = "Sergey Shkarin"
 __author_email__ = "kouki.sergey@gmail.com"
 
-__all__ = ["Analysis", "Analyzer", "DictionaryInfo", "__version__"]
+__all__ = ["Analysis", "Analyzer", "DictionaryInfo", "FormNotFoundError", "__version__"]

@@ -4,7 +4,7 @@
 Analyzer(path=None, *, verify=False)
 ```
 
-Morphological analyzer: for a word form it finds all [analyses](analysis.md) in a dictionary built from Wiktionary - the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features - and orders them by probability. Punctuation, numbers, abbreviations, addresses and names that the dictionary does not have are analyzed by rules. The dictionary is loaded when the analyzer is created.
+Morphological analyzer: for a word form it finds all [analyses](analysis.md) in a dictionary built from Wiktionary - the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features - and orders them by probability; an analysis gives the forms of its lexeme ([Inflection](inflection.md)). Punctuation, numbers, abbreviations, addresses and names that the dictionary does not have are analyzed by rules. The dictionary is loaded when the analyzer is created.
 
 Exceptions:
 
@@ -204,7 +204,7 @@ The property `dictionary_info` describes the dictionary of the analyzer: the sou
 
 ## Threads and processes { #parallel }
 
-One analyzer can be used from several threads. `lemmatize` releases the GIL, so threads speed it up. `analyze_many` creates the analyses as Python objects, so threads speed it up little on any Python, the free-threaded one (3.14t, 3.15t) included: for a large text, `lemmatize` or processes are faster. The analyzer and analyses are pickled, so they work with `multiprocessing` and joblib: processes share the dictionary mapped into memory. A pickled analyzer keeps the absolute path of its dictionary file and loads it again from that file.
+One analyzer can be used from several threads. `lemmatize` releases the GIL, so threads speed it up. `analyze_many` creates the analyses as Python objects, so threads speed it up little on any Python, the free-threaded one (3.14t, 3.15t) included: for a large text, `lemmatize` or processes are faster. The analyzer and analyses are pickled, so they work with `multiprocessing` and joblib: processes share the dictionary mapped into memory. A pickled analyzer keeps the absolute path of its dictionary file and loads it again from that file. A pickled analysis keeps the dictionary file of its analyzer for `forms()` and `inflect()`: unpickled analyses share the analyzer of that file in the process, and take the dictionary of the package if the file is gone.
 
 === "Code"
 
