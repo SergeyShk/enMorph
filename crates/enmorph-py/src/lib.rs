@@ -262,7 +262,8 @@ impl Analysis {
     ///     **feats (str): UD features and their values: Number="Plur", Tense="Past"
     ///
     /// Returns:
-    ///     str: The word form as the dictionary spells it, in lower case
+    ///     str: The word form as the dictionary spells it, in lower case; for an analysis of the
+    ///         rules, the token in its original case
     ///
     /// Raises:
     ///     FormNotFoundError: If the lexeme has no form with these features, or the dictionary has

@@ -4,7 +4,7 @@ Every analysis knows its lexeme - the forms of the word with the same lemma and 
 
 ## Forms of the lexeme { #forms }
 
-`forms()` returns the forms as analyses like those of `analyze`, with `prob` equal to 1. The lemma goes first, then the paradigm: for a verb the infinitive, the gerund, the participles and the finite forms by mood, tense, number and person, for a noun by number, for an adjective by degree. Variants - other spellings, contractions, misspellings, archaic and nonstandard forms - follow the paradigm. An analysis equals its form from `forms()`: the probability takes no part in the comparison. An analysis of a [rule](analysis.md#order) is its only form.
+`forms()` returns the forms as analyses like those of `analyze`, with `prob` equal to 1. The lemma goes first, then the paradigm: for a verb or an auxiliary the infinitive, the gerund, the participles and the finite forms by mood, tense, number and person, for a noun or a name by number, for an adjective or an adverb by degree, for a pronoun or a determiner by number, person, gender and case. Variants - other spellings, contractions, misspellings, archaic and nonstandard forms - follow the paradigm. An analysis equals its form from `forms()`: the probability takes no part in the comparison. An analysis of a [rule](analysis.md#order) is its only form.
 
 === "Code"
 
@@ -30,7 +30,7 @@ Every analysis knows its lexeme - the forms of the word with the same lemma and 
 
 ## Form by features { #inflect }
 
-`inflect(**feats)` returns the form with the given features as a string, in lower case like the `word` of an analysis. The features that are not given are kept where possible: `walks` in the past is `walked`, in the first person `walk`. An infinitive or a gerund asked for a tense, a mood, a person or a number gives a finite form, not a participle.
+`inflect(**feats)` returns the form with the given features as a string, spelled like the `word` of an analysis: in lower case, or as the token for an analysis of a rule. The features that are not given are kept where possible: `walks` in the past is `walked`, in the first person `walk`. An infinitive or a gerund asked for a tense, a mood, a person or a number gives a finite form, not a participle.
 
 === "Code"
 
@@ -47,7 +47,7 @@ Every analysis knows its lexeme - the forms of the word with the same lemma and 
     'were'
     ```
 
-Several forms may have the same features. A main form gives a main form and a variant a variant where the lexeme has one, though a variant of a noun, an adjective, a determiner or a pronoun gives a main form closer in spelling than its variants; an archaic or nonstandard form comes only from such a form, so `beautiful` has no comparative, though `beautifuller` is in its table. Of two spellings of the same features the analysis keeps its own: `travelled` gives `travelling`, `traveled` gives `traveling`. Otherwise a form that the treebank has clearly more often goes first, and the order of the table of the word decides the rest.
+Several forms may have the same features. A main form gives a main form and a variant a variant where the lexeme has one, though a variant of a noun, an adjective, a determiner or a pronoun gives a main form closer in spelling than its variants; an archaic or nonstandard form comes only from such a form, so `beautiful` has no comparative, though `forms()` lists `beautifuller`. Of two spellings of the same features the analysis keeps its own: `travelled` gives `travelling`, `traveled` gives `traveling`. Otherwise a form that the treebank has clearly more often goes first, and the order of the table of the word decides the rest.
 
 === "Code"
 

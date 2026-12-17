@@ -799,11 +799,15 @@ def test_contractions_and_misspellings_are_variants(morph):
     assert full < min(forms.index(word) for word in ["m", "'m", "'re", "'s", "ai"])
 
 
-def test_old_forms_alone_are_no_forms_of_a_word_in_use(morph):
-    beautiful = first(morph, "beautiful", "ADJ")
-    assert "beautifuller" in [form.word for form in beautiful.forms()]
-    with pytest.raises(FormNotFoundError, match=r"'beautiful' has no form Degree=Cmp$"):
-        beautiful.inflect(Degree="Cmp")
+@pytest.mark.parametrize(
+    ("lemma", "form"),
+    [("beautiful", "beautifuller"), ("excellent", "excellenter"), ("important", "importanter")],
+)
+def test_old_forms_alone_are_no_forms_of_a_word_in_use(morph, lemma, form):
+    analysis = first(morph, lemma, "ADJ")
+    assert form in [other.word for other in analysis.forms()]
+    with pytest.raises(FormNotFoundError, match=rf"'{lemma}' has no form Degree=Cmp$"):
+        analysis.inflect(Degree="Cmp")
 
 
 def test_inflect_errors(morph):

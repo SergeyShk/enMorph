@@ -521,6 +521,25 @@ def entry_rows(
             yield word, pos, inflected, feats, kind, place, listed
 
 
+def periphrastic(entry: Entry) -> Iterator[tuple[str, str, str]]:
+    """
+    Degrees that the table of an entry gives as a phrase (`more excellent`)
+
+    Arguments:
+        entry (Entry): Entry of the snapshot
+
+    Returns:
+        Iterator[tuple[str, str, str]]: Lemma, part of speech and features of the degrees
+    """
+    word, pos = clean(entry["word"]), PARTS_OF_SPEECH.get(entry["pos"])
+    if word is None or pos not in ("ADJ", "ADV"):
+        return
+    for name, tags in entry["forms"]:
+        if " " in name and is_table_row(set(tags)):
+            for feats in features(pos, set(tags)):
+                yield word, pos, feats
+
+
 def regional(tags: Iterable[str]) -> bool:
     """
     Whether a form or a sense is another spelling of a region
@@ -625,7 +644,8 @@ def rows(
 
     Description:
         A row takes the best kind of its sources, though a form that the tables of its lexeme
-        give only with tags (in any features) takes the kind of the tables
+        give only with tags (in any features) is no better than the tables give it, and a form
+        of a degree that the tables give only as a phrase is old
 
     Arguments:
         source (Callable[[], Iterable[Entry]]): The entries of a snapshot, read twice
@@ -640,6 +660,7 @@ def rows(
     kinds: dict[conventions.Row, str] = {}
     places: dict[conventions.Row, int] = {}
     listed: dict[tuple[str, str, str], str] = {}
+    phrases: set[tuple[str, str, str]] = set()
     # Entries of one headword go in the order of their etymologies, the main one first
     etymologies: dict[tuple[str, str], int] = {}
     for entry in source():
@@ -659,12 +680,15 @@ def rows(
                 places[row] = min(place, places.get(row, place))
             if tagged is not None:
                 listed[row[:3]] = better(tagged, listed.get(row[:3], tagged))
+        phrases.update(periphrastic(entry))
+    phrases -= {(lemma, pos, feats) for lemma, pos, _, feats in places}
     for row, kind in kinds.items():
         # The tables tell the kind of a form better than its own entry: `childer` is archaic and
         # dialectal in the table of `child`, a plural of Ireland in its entry
-        if kind == "_" and row[2] != row[0].lower():
-            kinds[row] = listed.get(row[:3], "_")
-        if row[:3] in ARCHAIC:
+        if row[2] != row[0].lower() and row[:3] in listed:
+            kinds[row] = max(kind, listed[row[:3]], key=["_", "variant", "old"].index)
+        # A degree that the tables give only as a phrase has no word: `excellenter` of `excellent`
+        if row[:3] in ARCHAIC or (row[0], row[1], row[3]) in phrases:
             kinds[row] = "old"
     return kinds, places
 
