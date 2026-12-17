@@ -78,18 +78,16 @@ jobs:
         with:
           path: build/wiktionary/raw
           key: wiktionary-${{ hashFiles('scripts/export_wiktionary.py') }}
-          # On Windows the hash of a script with CRLF differs: any earlier cache fits, the download checks SHA-256
+          # Any earlier cache fits: the download checks SHA-256
           restore-keys: wiktionary-
-          enableCrossOsArchive: true
       - name: Cache treebanks
         # The training parts of the treebanks from GitHub are downloaded once per version of the script
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/ud/raw
           key: ud-${{ hashFiles('scripts/export_ud.py') }}
-          # On Windows the hash of a script with CRLF differs: any earlier cache fits, the download checks SHA-256
+          # Any earlier cache fits: the download checks SHA-256
           restore-keys: ud-
-          enableCrossOsArchive: true
       - name: Build dictionary
         run: |
           uv run --no-sync python scripts/export_wiktionary.py build/wiktionary

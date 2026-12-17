@@ -475,6 +475,8 @@ mod tests {
         assert_eq!(dictionary.analyze("I")[0].lemma, "I");
         // A variant is a form of its lemma
         assert_eq!(dictionary.analyze("dove")[0].lemma, "dive");
+        // Windows deletes no file mapped into memory
+        drop(dictionary);
         fs::remove_dir_all(&dir).unwrap();
     }
 
