@@ -17,7 +17,7 @@ analysis = morph.analyze("Geese")[0]
 assert (analysis.word, analysis.lemma, analysis.pos) == ("geese", "goose", "NOUN"), analysis
 assert analysis.feats == {"Number": "Plur"}, analysis
 assert morph.is_known("children")
-assert morph.lemmatize(["Went", "qzxw"]) == ["go", "qzxw"]
+assert morph.lemmatize(["Went", "qzxw", "Sept."]) == ["go", "qzxw", "September"]
 assert pickle.loads(pickle.dumps(analysis)) == analysis
 assert pickle.loads(pickle.dumps(morph)).analyze("geese") == morph.analyze("geese")
 assert morph.dictionary_info["source"] == "Wiktionary", morph.dictionary_info

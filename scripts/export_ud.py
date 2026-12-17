@@ -4,9 +4,10 @@ Counts of the analyses of word forms in the training part of UD_English-EWT
 Description:
     Downloads the training part of UD_English-EWT of a pinned release with its checksum checked
     and writes how many times every word form in lower case has each analysis (`analyses.tsv`)
-    and each part of speech (`pos.tsv`). The builder orders analyses by them. A lemma keeps the
-    case of the treebank, as the dictionary keeps the case of its lemmas (`I`, `American`).
-    Downloaded files stay in the directory of the export
+    and each part of speech (`pos.tsv`). The builder orders analyses by them. A word form has the
+    straight apostrophe in place of a typographic one, as the analyzer looks it up, and a lemma
+    keeps the case of the treebank, as the dictionary keeps the case of its lemmas (`I`,
+    `American`). Downloaded files stay in the directory of the export
 
 Example:
     uv run python scripts/export_ud.py target/ud
@@ -32,6 +33,8 @@ SOURCES = {
         "fa6b2c9fc048273ee52f9609bcdc5880df366b6b72847e01a353259ea78c2a37",
     ),
 }
+# Typographic apostrophes of a word, which the analyzer looks up as the straight one
+APOSTROPHES = str.maketrans("\u2018\u2019", "''")
 # The features of the dictionary: the others describe the text, not the word form. `Typo` stays
 # for the forms that are always typos (`nt` of `dont`), as the table of closed classes has them
 FEATURES = {
@@ -65,7 +68,7 @@ def words(path: Path) -> Iterator[tuple[str, str, str, str]]:
 
     Returns:
         Iterator[tuple[str, str, str, str]]: Form, lemma, part of speech, features; the form in
-        lower case, as the dictionary keeps it
+        lower case with the straight apostrophe of a word, as the dictionary keeps it
     """
     with path.open(encoding="utf-8") as lines:
         for line in lines:
@@ -77,6 +80,8 @@ def words(path: Path) -> Iterator[tuple[str, str, str, str]]:
                 continue
             kept = {name: value for name, value in feats.items() if name in FEATURES}
             form = unicodedata.normalize("NFC", fields[1].lower())
+            if any(c.isalnum() for c in form):
+                form = form.translate(APOSTROPHES)
             lemma = unicodedata.normalize("NFC", fields[2])
             yield form, lemma, fields[3], format_features(kept)
 

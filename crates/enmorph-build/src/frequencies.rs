@@ -2,7 +2,8 @@
 //! probability is P(part of speech | form) P(lemma | form, part of speech) P(features | form, part
 //! of speech, lemma). What the treebank did not see of a form falls back on its last letters and on
 //! the features of its part of speech; the lemmas of a verb form are also weighed by their
-//! frequency in all their forms
+//! frequency in all their forms, and a form of a lemma with another spelling takes the counts of
+//! that spelling
 
 use std::collections::{HashMap, HashSet};
 
@@ -54,6 +55,57 @@ pub struct Counts {
     suffixes: HashMap<(String, String), u32>,
     /// Part of speech and features
     tags: HashMap<(String, String), u32>,
+    /// Form, part of speech, lemma in lower case and features
+    folded: HashMap<(String, String, String, String), u32>,
+    /// Forms the treebank saw
+    seen: HashSet<String>,
+}
+
+/// Other spellings of lemmas (`colour` and `color`) and the forms of their lexemes
+#[derive(Default)]
+pub struct Spellings<'a> {
+    /// Lemma: the part of speech and the lemma of another spelling, all in lower case
+    links: HashMap<&'a str, Vec<(&'a str, &'a str)>>,
+    /// Lemma of `links`, part of speech and features: the forms
+    forms: HashMap<(&'a str, &'a str, &'a str), Vec<&'a str>>,
+}
+
+impl<'a> Spellings<'a> {
+    /// Spellings from the text of `variants.tsv`: lemma, part of speech, the lemma of another
+    /// spelling
+    pub fn read(text: &'a str) -> Result<Self, Error> {
+        let mut spellings = Spellings::default();
+        for (at, line) in text.lines().enumerate() {
+            let &[lemma, pos, other] = line.split('\t').collect::<Vec<_>>().as_slice() else {
+                let error = Error::Build(format!("wrong line {line:?}"));
+                return Err(at_line("variants.tsv", at, error));
+            };
+            spellings.links.entry(lemma).or_default().push((pos, other));
+        }
+        Ok(spellings)
+    }
+
+    /// Adds a form of a lexeme: the forms of the lemmas with other spellings are kept
+    pub fn add_form(&mut self, form: &'a str, row: Row<'a>) {
+        let lemma = row.lemma.to_lowercase();
+        if let Some((&lemma, links)) = self.links.get_key_value(lemma.as_str())
+            && links.iter().any(|&(pos, _)| pos == row.pos)
+        {
+            let key = (lemma, row.pos, row.feats);
+            self.forms.entry(key).or_default().push(form);
+        }
+    }
+
+    /// The other spellings of a lemma in lower case and their forms with the same part of speech
+    /// and features
+    fn forms(&self, lemma: &str, row: Row<'a>) -> impl Iterator<Item = (&'a str, &'a str)> {
+        (self.links.get(lemma).into_iter().flatten())
+            .filter(move |&&(pos, _)| pos == row.pos)
+            .flat_map(move |&(_, other)| {
+                let forms = self.forms.get(&(other, row.pos, row.feats));
+                forms.into_iter().flatten().map(move |&form| (other, form))
+            })
+    }
 }
 
 fn number(line: &str, text: &str) -> Result<u32, Error> {
@@ -120,6 +172,18 @@ impl Counts {
                 count,
             )
             .map_err(line_error)?;
+            add(
+                (counts.folded)
+                    .entry((
+                        form.to_owned(),
+                        pos.to_owned(),
+                        lemma.to_lowercase(),
+                        feats.to_owned(),
+                    ))
+                    .or_default(),
+                count,
+            )
+            .map_err(line_error)?;
             counts.analyses.insert(
                 (
                     form.to_owned(),
@@ -139,6 +203,7 @@ impl Counts {
             counts
                 .parts
                 .insert((form.to_owned(), pos.to_owned()), count);
+            counts.seen.insert(form.to_owned());
             add(
                 (counts.suffixes)
                     .entry((suffix(form).to_owned(), pos.to_owned()))
@@ -148,6 +213,55 @@ impl Counts {
             .map_err(line_error)?;
         }
         Ok(counts)
+    }
+
+    /// Whether the treebank saw a form
+    pub fn seen(&self, form: &str) -> bool {
+        self.seen.contains(form)
+    }
+
+    /// Gives a form the treebank did not see the counts of the forms of the other spellings of its
+    /// lemmas that it saw with the same part of speech and features (`colours` those of `colors`),
+    /// with the counts of their parts of speech
+    pub fn borrow<'a>(&mut self, form: &str, rows: &[Row<'a>], spellings: &Spellings<'a>) {
+        let mut borrowed = Vec::new();
+        let mut lenders = HashSet::new();
+        for &row in rows {
+            let mut count = 0u32;
+            for (other, lender) in spellings.forms(&row.lemma.to_lowercase(), row) {
+                if lender == form || !self.seen(lender) {
+                    continue;
+                }
+                let key = (
+                    lender.into(),
+                    row.pos.into(),
+                    other.into(),
+                    row.feats.into(),
+                );
+                count = count.saturating_add(self.folded.get(&key).copied().unwrap_or(0));
+                lenders.insert((lender, row.pos));
+            }
+            if count > 0 {
+                borrowed.push((row, count));
+            }
+        }
+        if borrowed.is_empty() {
+            return;
+        }
+        for (lender, pos) in lenders {
+            let count = self.parts.get(&(lender.into(), pos.into())).copied();
+            let total = self.parts.entry((form.into(), pos.into())).or_default();
+            *total = total.saturating_add(count.unwrap_or(0));
+        }
+        for (row, count) in borrowed {
+            let (pos, lemma, feats) = (row.pos.to_owned(), row.lemma.to_owned(), row.feats);
+            let total = (self.lemmas)
+                .entry((form.into(), pos.clone(), lemma.clone()))
+                .or_default();
+            *total = total.saturating_add(count);
+            self.analyses
+                .insert((form.into(), pos, lemma, feats.into()), count);
+        }
     }
 
     /// How many times the treebank has an analysis of a form
@@ -353,6 +467,46 @@ mod tests {
             row("walk", "VERB", PAST),
         ];
         assert_eq!(counts().rank("walked", &rows).rows[0].feats, PAST);
+    }
+
+    #[test]
+    fn an_unseen_spelling_takes_the_counts_of_another() {
+        let analyses = "color\tVERB\tcolor\tVerbForm=Inf\t9\n\
+                        color\tNOUN\tColor\tNumber=Sing\t1\n";
+        let mut counts = Counts::read(analyses, "color\tVERB\t9\ncolor\tNOUN\t1\n").unwrap();
+        let links = "colour\tNOUN\tcolor\ncolour\tVERB\tcolor\n\
+                     color\tNOUN\tcolour\ncolor\tVERB\tcolour\n";
+        let mut spellings = Spellings::read(links).unwrap();
+        let rows = [
+            row("colour", "NOUN", "Number=Sing"),
+            row("colour", "VERB", "VerbForm=Inf"),
+        ];
+        for row in rows {
+            spellings.add_form("colour", row);
+            spellings.add_form(
+                "color",
+                Row {
+                    lemma: "Color",
+                    ..row
+                },
+            );
+        }
+        assert_eq!(counts.rank("colour", &rows).rows[0].pos, "NOUN");
+        assert!(counts.seen("color") && !counts.seen("colour"));
+        counts.borrow("colour", &rows, &spellings);
+        let ranked = counts.rank("colour", &rows);
+        assert_eq!(ranked.rows[0].pos, "VERB");
+        assert!(ranked.probabilities.unwrap()[0] > 0.8);
+        assert_eq!(counts.count("colour", rows[1]), 9);
+        // A lemma without another spelling borrows nothing
+        let rows = [
+            row("hue", "NOUN", "Number=Sing"),
+            row("hue", "VERB", "VerbForm=Inf"),
+        ];
+        counts.borrow("hue", &rows, &spellings);
+        assert_eq!(counts.rank("hue", &rows).probabilities, None);
+        let error = Spellings::read("colour\tNOUN\n").err().unwrap();
+        assert!(error.to_string().contains("variants.tsv:1:"), "{error}");
     }
 
     #[test]

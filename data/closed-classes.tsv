@@ -4,7 +4,6 @@
 's	PART	's	_
 's	PART	s	Typo=Yes
 's	PART	’	_
-'s	PART	’s	_
 I	PRON	i	Case=Nom|Number=Sing|Person=1|PronType=Prs
 I	PRON	me	Case=Acc|Number=Sing|Person=1|PronType=Prs
 a	DET	a	Definite=Ind|PronType=Art
@@ -69,10 +68,8 @@ be	AUX	were	Mood=Ind|Number=Plur|Person=3|Tense=Past|VerbForm=Fin
 be	AUX	were	Mood=Ind|Number=Sing|Person=2|Tense=Past|VerbForm=Fin
 be	AUX	were	Mood=Sub|Number=Sing|Person=1|Tense=Past|VerbForm=Fin
 be	AUX	were	Mood=Sub|Number=Sing|Person=3|Tense=Past|VerbForm=Fin
-be	AUX	’s	Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin
 be	VERB	's	Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin
 be	VERB	s	Mood=Ind|Number=Sing|Person=3|Tense=Pres|Typo=Yes|VerbForm=Fin
-be	VERB	’s	Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin
 because	ADP	because	_
 because	SCONJ	because	_
 before	ADP	before	_
@@ -213,7 +210,6 @@ not	PART	n't	Polarity=Neg
 not	PART	not	Polarity=Neg
 not	PART	nt	Abbr=Yes|Polarity=Neg
 not	PART	nt	Polarity=Neg|Typo=Yes
-not	PART	n’t	Polarity=Neg
 nothing	PRON	nothing	Number=Sing|PronType=Neg
 now	ADV	now	PronType=Dem
 nowhere	ADV	nowhere	PronType=Neg

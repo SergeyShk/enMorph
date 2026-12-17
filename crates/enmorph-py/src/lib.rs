@@ -59,14 +59,16 @@ fn interned(tag: Tag) -> &'static Tag {
 ///     keeps all their fields
 ///
 /// Attributes:
-///     word (str): The word form as the dictionary spells it, in lower case
+///     word (str): The word form as the dictionary spells it, in lower case; for an analysis of
+///         the rules, the token in its original case
 ///     lemma (str): The lemma in the case of its entry: "American", "I"
 ///     pos (str): The part of speech of Universal Dependencies
 ///     feats (dict[str, str]): The Universal Dependencies features
-///     prob (float): Share of the analysis among the analyses of the word, by the counts of a
-///         treebank; for a word it did not see equal, unless it is a form of several verbs it saw
-///         in other forms
-///     source (str): Where the analysis comes from: "dictionary"
+///     prob (float): Share of the analysis among the analyses of the word, by the counts of
+///         treebanks; for a word they did not see equal, unless they saw the word in another
+///         spelling or the verbs of the form in other forms
+///     source (str): Where the analysis comes from: "dictionary", or "rule" for a rule by the shape
+///         of the token
 ///
 /// Example:
 ///     >>> from enmorph import Analyzer
@@ -191,6 +193,7 @@ fn _analysis(
 ) -> PyResult<Py<Analysis>> {
     let source = match source {
         "dictionary" => enmorph::Source::Dictionary.as_str(),
+        "rule" => enmorph::Source::Rule.as_str(),
         _ => {
             return Err(PyValueError::new_err(format!(
                 "Unknown source of an analysis: {source}"
@@ -212,11 +215,13 @@ fn _analysis(
 /// Morphological analyzer of English
 ///
 /// Description:
-///     Finds the analyses of a word form in the dictionary, the most probable first. Case does not
-///     matter, and a word is found as written otherwise: "cafe" is not "café". A word that the
-///     dictionary does not have has no analyses. The dictionary is loaded once when the analyzer
-///     is created; an analyzer can be used from several threads, and pickle loads it again from the
-///     same file
+///     Finds the analyses of a word form, the most probable first. The dictionary finds a word in
+///     any case and as written otherwise: "cafe" is not "café", while the typographic apostrophe
+///     is "'". Punctuation, numbers, abbreviations, addresses and names that the dictionary does
+///     not have are analyzed by rules, and the case changes the order: "May" is first the month. A
+///     token that neither analyzes has no analyses. The dictionary is loaded once when the analyzer
+///     is created; an analyzer can be used from several threads, and pickle loads it again from
+///     the same file
 ///
 /// Arguments:
 ///     path (str | os.PathLike | None): Path to a dictionary file; by default the dictionary of the
@@ -362,8 +367,8 @@ impl Analyzer {
     ///     word (str): The word form
     ///
     /// Returns:
-    ///     list[Analysis]: The analyses, the most probable first; empty for a word that the
-    ///     dictionary does not have
+    ///     list[Analysis]: The analyses, the most probable first; empty for a token that neither
+    ///     the dictionary nor the rules analyze
     ///
     /// Raises:
     ///     TypeError: If the word is not a string
@@ -373,6 +378,10 @@ impl Analyzer {
     ///     >>> morph = Analyzer()
     ///     >>> [(analysis.lemma, analysis.pos) for analysis in morph.analyze("walks")]
     ///     [('walk', 'VERB'), ('walk', 'NOUN'), ('Walks', 'PROPN')]
+    ///     >>> [(analysis.lemma, analysis.pos) for analysis in morph.analyze("May")][:2]
+    ///     [('May', 'PROPN'), ('may', 'AUX')]
+    ///     >>> [(analysis.pos, analysis.source) for analysis in morph.analyze("Qzxw")]
+    ///     [('PROPN', 'rule')]
     ///     >>> morph.analyze("qzxw")
     ///     []
     fn analyze(&self, py: Python<'_>, word: &Bound<'_, PyAny>) -> PyResult<Vec<Py<Analysis>>> {
@@ -446,8 +455,8 @@ impl Analyzer {
     ///
     /// Example:
     ///     >>> from enmorph import Analyzer
-    ///     >>> Analyzer().lemmatize(["MICE", "went", "Qzxw"])
-    ///     ['mouse', 'go', 'qzxw']
+    ///     >>> Analyzer().lemmatize(["MICE", "went", "Qzxw", "qzxw"])
+    ///     ['mouse', 'go', 'Qzxw', 'qzxw']
     fn lemmatize<'py>(
         &self,
         py: Python<'py>,
@@ -496,7 +505,8 @@ impl Analyzer {
     /// Whether the dictionary has the word form
     ///
     /// Description:
-    ///     Whether analyze finds the word form in the dictionary; case does not matter
+    ///     Whether analyze finds the word form in the dictionary, not by the rules; case does not
+    ///     matter
     ///
     /// Arguments:
     ///     word (str): The word form

@@ -408,6 +408,14 @@ impl Strings {
     pub fn at(&self, index: usize) -> &str {
         self.get(index).unwrap_or_default()
     }
+
+    /// Adds a string at the end; `None` if the table would pass 4 GiB
+    pub fn push(&mut self, text: &str) -> Option<usize> {
+        let end = u32::try_from(self.text.len().checked_add(text.len())?).ok()?;
+        self.text.push_str(text);
+        self.ends.push(end);
+        Some(self.ends.len() - 1)
+    }
 }
 
 #[cfg(any(test, feature = "build"))]
@@ -600,6 +608,9 @@ pub(crate) mod tests {
         assert_eq!(table.get(2), Some("é"));
         assert_eq!(table.get(3), None);
         assert_eq!(table.at(3), "");
+        let mut table = table;
+        assert_eq!(table.push("bc"), Some(3));
+        assert_eq!((table.len(), table.at(2), table.at(3)), (4, "é", "bc"));
         for broken in [
             &[][..],
             &[9, 0, 0, 0],

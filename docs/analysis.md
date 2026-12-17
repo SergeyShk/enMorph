@@ -15,19 +15,19 @@ An analysis is an `Analysis` object returned by the `analyze` and `analyze_many`
 === "Result"
 
     ```
-    ('geese', 'goose', 'NOUN', {'Number': 'Plur'}, 1.0, 'dictionary')
+    ('geese', 'goose', 'NOUN', {'Number': 'Plur'}, 0.858, 'dictionary')
     ```
 
 ## Attributes { #attributes }
 
 | Attribute | Type | Description |
 | :-------- | :--- | :---------- |
-| `word` | `str` | The word form as the dictionary spells it, in lower case |
+| `word` | `str` | The word form as the dictionary spells it, in lower case; for an analysis of the rules, the token in its original case |
 | `lemma` | `str` | The lemma in the case of its entry: `American`, `I`, `NASA` |
 | `pos` | `str` | UD part of speech: `NOUN`, `VERB`, `ADJ`, `DET`, `ADP` and so on |
 | `feats` | `dict[str, str]` | UD features: `{"Number": "Plur"}`; a new dictionary each time, changing it does not change the analysis |
 | `prob` | `float` | Share of the analysis among the analyses of the word; it sums to 1 over all of them |
-| `source` | `str` | Where the analysis comes from: `"dictionary"` - the word form is in the dictionary |
+| `source` | `str` | Where the analysis comes from: `"dictionary"` - the word form is in the dictionary, `"rule"` - a rule by the shape of the token |
 
 ## Parts of speech and features { #ud }
 
@@ -36,22 +36,29 @@ Parts of speech, features and lemmas follow the [Universal Dependencies](https:/
 - determiners, pronouns, prepositions, conjunctions and auxiliaries have the lemmas and features of EWT: `me` is `I` with `Case=Acc`, `his` is `PRON` with `Poss=Yes`, `those` is a form of `that`, `n't` is `not`, `'ll` and `wo` are `will`;
 - `be`, `have` and `do` have both `AUX` and `VERB` analyses, modal verbs are `AUX` with `VerbForm=Fin`;
 - a past participle has two analyses, with `Voice=Pass` and without, and a participle used as an adjective is also an `ADJ` with itself as the lemma (`broken`);
-- a finite verb has `Mood`, `Tense`, `Person` and `Number` (`went` is the past of `go` in every person), a proper name has `Number`, and its lemma has a capital letter: `london` and `London` are `London`, `nasa` is `NASA`.
+- a finite verb has `Mood`, `Tense`, `Person` and `Number` (`went` is the past of `go` in every person), a proper name has `Number`, and its lemma has a capital letter: `london` and `London` are `London`, `nasa` is `NASA`;
+- numbers in digits are `NUM` with `NumForm=Digit` (`1,000` is `1000`), Roman numerals have `NumForm=Roman`, ordinals and decades in digits (`4th`, `1990s`) have `NumForm=Combi`;
+- punctuation is `PUNCT` with plain characters in the lemma (`“` is `"`, `…` is `...`), currency and other signs are `SYM`, e-mail and web addresses, hashtags and mentions are `PROPN`;
+- abbreviations of months and days are `PROPN` with the full name as the lemma and `Abbr=Yes` (`Sept.` is `September`), `AM` and `p.m.` are `NOUN` with the lemmas `a.m.` and `p.m.`.
 
 If the part of speech of a word depends on context, the word has all of them: `that` is `SCONJ`, `PRON` and `DET`, `to` is `PART` and `ADP`, `walks` is `VERB` and `NOUN`.
 
 ## Order of analyses { #order }
 
-Analyses go from the most probable to the least. `prob` is the share of an analysis among the analyses of the word, by how often the training part of UD English EWT has it. For a word the treebank has not seen, the shares are equal and the order is a guess by the ending of the word and the most common features; a form of several verbs that the treebank has seen in other forms gets shares by the frequency of the verbs instead.
+Analyses go from the most probable to the least. `prob` is the share of an analysis among the analyses of the word, by how often the training part of UD English EWT has it. For a word the treebank has not seen, the shares are equal and the order is a guess by the ending of the word and the most common features; a British or American spelling gets the shares of the other spelling instead (`colour` those of `color`), and a form of several verbs that the treebank has seen in other forms gets shares by the frequency of the verbs.
+
+The case of the word changes the order: the analyses of a word with a capital or in capitals are weighed by the case of their lemmas, so `May` is first the month and `US` the country, and the word also gets a proper name with a small share if the dictionary has none (`Department`). A word with a capital or in capitals that the dictionary does not have is first a proper name. A rule may outweigh the dictionary: the analyses of the dictionary for `Sept.` stay with the probability 0, and an ordinal or a decade in digits (`4th`, `1990s`) has only the analyses of the rules.
 
 === "Code"
 
     ``` python
     [(a.lemma, a.pos, round(a.prob, 3)) for a in morph.analyze("better")][:3]
+    [(a.lemma, a.pos, round(a.prob, 3)) for a in morph.analyze("May")][:2]
     ```
 
 === "Result"
 
     ```
     [('good', 'ADJ', 0.761), ('well', 'ADV', 0.223), ('better', 'NOUN', 0.005)]
+    [('May', 'PROPN', 0.775), ('may', 'AUX', 0.224)]
     ```

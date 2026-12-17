@@ -1,7 +1,8 @@
 //! Builder of the dictionary of enMorph: `enmorph-build <export directory> <counts directory>
 //! <dictionary file>`. The export is `lexemes.tsv` (lemma, part of speech, form, features,
 //! `variant` for another spelling or a rare form, `old` for an old or nonstandard form or `_`, the
-//! place in the table of the source or `_`) and `meta.json`, written by
+//! place in the table of the source or `_`), `variants.tsv` (lemma, part of speech, the lemma of
+//! its spelling in another region, in lower case) and `meta.json`, written by
 //! `scripts/export_wiktionary.py`; the counts are `analyses.tsv`, `pos.tsv` and `sources.json`,
 //! written by `scripts/export_ud.py`
 
@@ -12,7 +13,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use enmorph::{Builder, Error};
-use frequencies::{Counts, Row};
+use frequencies::{Counts, Row, Spellings};
 
 fn read(path: &Path) -> Result<String, Error> {
     fs::read_to_string(path).map_err(|err| Error::Build(format!("{}: {err}", path.display())))
@@ -207,11 +208,13 @@ fn build(export: &Path, counts: &Path, output: &Path) -> Result<usize, Error> {
         &read(&export.join("meta.json"))?,
         &read(&counts.join("sources.json"))?,
     )?);
-    let counts = Counts::read(
+    let mut counts = Counts::read(
         &read(&counts.join("analyses.tsv"))?,
         &read(&counts.join("pos.tsv"))?,
     )
     .map_err(|err| within(counts, err))?;
+    let variants = read(&export.join("variants.tsv"))?;
+    let mut spellings = Spellings::read(&variants).map_err(|err| within(export, err))?;
     let lexemes = export.join("lexemes.tsv");
     let table = read(&lexemes)?;
     // The rows of every form for its counts, a pair a row: a map of vectors takes much more
@@ -252,7 +255,9 @@ fn build(export: &Path, counts: &Path, output: &Path) -> Result<usize, Error> {
                 .set_rank(lemma, pos, form, plain(feats), rank)
                 .map_err(at)?;
         }
-        forms.push((form, Row { lemma, pos, feats }));
+        let row = Row { lemma, pos, feats };
+        spellings.add_form(form, row);
+        forms.push((form, row));
     }
     if forms.is_empty() {
         return Err(Error::Build(format!("{}: no rows", lexemes.display())));
@@ -271,6 +276,9 @@ fn build(export: &Path, counts: &Path, output: &Path) -> Result<usize, Error> {
         if rows.len() < 2 {
             continue;
         }
+        if !counts.seen(form) {
+            counts.borrow(form, &rows, &spellings);
+        }
         let ranked = counts.rank(form, &rows);
         for (place, row) in ranked.rows.iter().enumerate() {
             let probability = ranked.probabilities.as_ref().map(|values| values[place]);
@@ -285,8 +293,8 @@ fn build(export: &Path, counts: &Path, output: &Path) -> Result<usize, Error> {
         }
     }
     // The builder keeps its own copies: the table and the counts go before it builds
-    drop((forms, counts));
-    drop(table);
+    drop((forms, counts, spellings));
+    drop((table, variants));
     let bytes = builder.build()?;
     let failed = |err: std::io::Error| Error::Build(format!("{}: {err}", output.display()));
     if let Some(parent) = output.parent() {
@@ -382,6 +390,7 @@ mod tests {
         fs::create_dir_all(&export).unwrap();
         fs::create_dir_all(&counts).unwrap();
         fs::write(export.join("meta.json"), "{}").unwrap();
+        fs::write(export.join("variants.tsv"), "").unwrap();
         for name in ["analyses.tsv", "pos.tsv"] {
             fs::write(counts.join(name), "").unwrap();
         }
@@ -423,6 +432,10 @@ mod tests {
         assert!(message.contains("analyses.tsv:1: wrong count"), "{message}");
         assert_eq!(message.matches("build error").count(), 1, "{message}");
         fs::write(counts.join("analyses.tsv"), "").unwrap();
+        fs::write(export.join("variants.tsv"), "colour\tNOUN\n").unwrap();
+        let message = build(&export, &counts, &output).unwrap_err().to_string();
+        assert!(message.contains("variants.tsv:1: wrong line"), "{message}");
+        fs::write(export.join("variants.tsv"), "").unwrap();
         fs::write(export.join("meta.json"), "[]").unwrap();
         assert!(error(line, &output).contains("not an object of JSON"));
         fs::write(export.join("meta.json"), "{}").unwrap();
@@ -442,19 +455,28 @@ mod tests {
                        I\tPRON\ti\tCase=Nom\t_\t_\n\
                        dive\tVERB\tdive\tVerbForm=Inf\t_\t_\n\
                        dive\tVERB\tdove\tMood=Ind|Tense=Past|VerbForm=Fin\tvariant\t_\n\
-                       dive\tVERB\tdived\tMood=Ind|Tense=Past|VerbForm=Fin\t_\t_\n";
+                       dive\tVERB\tdived\tMood=Ind|Tense=Past|VerbForm=Fin\t_\t_\n\
+                       color\tNOUN\tcolor\tNumber=Sing\t_\t0\n\
+                       color\tVERB\tcolor\tVerbForm=Inf\t_\t0\n\
+                       colour\tNOUN\tcolour\tNumber=Sing\t_\t0\n\
+                       colour\tVERB\tcolour\tVerbForm=Inf\t_\t0\n";
         fs::write(export.join("lexemes.tsv"), lexemes).unwrap();
+        let links =
+            "color\tNOUN\tcolour\ncolor\tVERB\tcolour\ncolour\tNOUN\tcolor\ncolour\tVERB\tcolor\n";
+        fs::write(export.join("variants.tsv"), links).unwrap();
         fs::write(export.join("meta.json"), "{\"source\": \"Wiktionary\"}").unwrap();
         fs::write(
             counts.join("analyses.tsv"),
             "found\tVERB\tfind\tMood=Ind|Tense=Past|VerbForm=Fin\t30\n\
              house\tNOUN\thouse\tNumber=Sing\t9\nhouse\tVERB\thouse\tVerbForm=Inf\t1\n\
-             i\tPRON\tI\tCase=Nom\t50\n",
+             i\tPRON\tI\tCase=Nom\t50\n\
+             color\tVERB\tcolor\tVerbForm=Inf\t9\ncolor\tNOUN\tcolor\tNumber=Sing\t1\n",
         )
         .unwrap();
         fs::write(
             counts.join("pos.tsv"),
-            "found\tVERB\t30\nhouse\tNOUN\t9\nhouse\tVERB\t1\ni\tPRON\t50\n",
+            "found\tVERB\t30\nhouse\tNOUN\t9\nhouse\tVERB\t1\ni\tPRON\t50\n\
+             color\tVERB\t9\ncolor\tNOUN\t1\n",
         )
         .unwrap();
         fs::write(counts.join("sources.json"), "{\"release\": \"r2.19\"}").unwrap();
@@ -475,6 +497,10 @@ mod tests {
         assert_eq!(dictionary.analyze("I")[0].lemma, "I");
         // A variant is a form of its lemma
         assert_eq!(dictionary.analyze("dove")[0].lemma, "dive");
+        // A spelling of another region has the order of the one the treebank saw
+        let colour = dictionary.analyze("colour");
+        assert_eq!(dictionary.ud_tag(colour[0].ud).unwrap().pos(), "VERB");
+        assert!(colour[0].prob > 0.8, "{colour:?}");
         // Windows deletes no file mapped into memory
         drop(dictionary);
         fs::remove_dir_all(&dir).unwrap();
