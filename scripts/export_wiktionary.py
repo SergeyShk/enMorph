@@ -10,8 +10,9 @@ Description:
     case. The kind is `variant` for a word that spells another one (`sympathise` of
     `sympathize`) or a rare form, `old` for an archaic, obsolete, dated or nonstandard form
     (`spake`, `runneth`) and `_` for a main form; the place is the number of the row in the
-    table of its lexeme, the headword first, `_` for a row that only another entry gives. Only
-    the standard library is needed.
+    table of its lexeme, the headword first, `_` for a row that only another entry gives. The
+    spellings of a region link lemmas of one part of speech both ways (`colour` and `color`) in
+    rows "lemma, part of speech, lemma" in lower case. Only the standard library is needed.
 
 Example:
     uv run python scripts/export_wiktionary.py target/wiktionary
@@ -103,6 +104,38 @@ OLD = {
 }
 # Tags of a form that another form with the same features usually replaces
 RARE = {"rare", "uncommon"}
+# Tags of the region of a spelling: `colour` is Commonwealth, `color` US
+REGIONS = {
+    "American",
+    "Australia",
+    "Australian",
+    "Britain",
+    "British",
+    "Canada",
+    "Canadian",
+    "Commonwealth",
+    "England",
+    "India",
+    "Ireland",
+    "New-Zealand",
+    "North-America",
+    "Oxford-British-English",
+    "South-Africa",
+    "UK",
+    "US",
+}
+# Tags that a spelling of a region may have besides its region
+SPELLING = {
+    "also",
+    "alt-of",
+    "alternative",
+    "countable",
+    "not-comparable",
+    "plural",
+    "plural-only",
+    "uncountable",
+}
+SPELLING_PARTS = {"adj", "adv", "intj", "name", "noun", "num", "verb"}
 WORD_SIGNS = {".", "-", "'"}
 MAX_WORD = 64
 # More rows than a table of an entry has: the places of the rows of further etymologies follow
@@ -452,6 +485,54 @@ def entry_rows(
             yield word, pos, inflected.lower(), feats, kind_of(tags, lexeme), place
 
 
+def regional(tags: Iterable[str]) -> bool:
+    """
+    Whether a form or a sense is another spelling of a region
+
+    Arguments:
+        tags (Iterable[str]): Tags of the form or the sense
+
+    Returns:
+        bool: Whether it is an alternative form with a region and no tags but those of `SPELLING`
+    """
+    tags = set(tags)
+    return "alternative" in tags and bool(tags & REGIONS) and tags <= SPELLING | REGIONS
+
+
+def spellings(entries: Iterable[Entry]) -> set[tuple[str, str, str]]:
+    """
+    Lemmas linked to their spellings of a region
+
+    Description:
+        A form of an entry that is another spelling of a region (`color`, US, in the entry of
+        `colour`) and a sense of such a spelling with `alt_of` (the verb `centre`, UK, of
+        `center`) link the two lemmas both ways
+
+    Arguments:
+        entries (Iterable[Entry]): Entries of the snapshot
+
+    Returns:
+        set[tuple[str, str, str]]: Lemma, part of speech and the lemma of another spelling, in
+        lower case
+    """
+    links = set()
+    for entry in entries:
+        word = clean(entry["word"])
+        if word is None or entry["pos"] not in SPELLING_PARTS:
+            continue
+        pos = PARTS_OF_SPEECH[entry["pos"]]
+        others = [name for name, tags in entry["forms"] if regional(tags)]
+        others += [
+            sense["alt_of"][0]
+            for sense in entry["senses"]
+            if sense["alt_of"] and regional(sense["tags"])
+        ]
+        for other in filter(None, map(clean, others)):
+            if other.lower() != word.lower():
+                links |= {(word.lower(), pos, other.lower()), (other.lower(), pos, word.lower())}
+    return links
+
+
 def snapshot_entries(path: Path) -> Iterator[Entry]:
     """
     Entries of the snapshot
@@ -556,7 +637,7 @@ def rank(row: conventions.Row, places: dict[conventions.Row, int]) -> str:
 
 def export(output: Path, snapshot: Path | None = None) -> int:
     """
-    Writing the table and the description of its sources
+    Writing the table, the spellings of regions and the description of the sources
 
     Arguments:
         output (Path): Directory of the export
@@ -583,6 +664,10 @@ def export(output: Path, snapshot: Path | None = None) -> int:
     with (output / "lexemes.tsv").open("w", encoding="utf-8", newline="\n") as out:
         out.writelines(
             "\t".join((*row, kinds[row], rank(row, places))) + "\n" for row in sorted(kinds)
+        )
+    with (output / "variants.tsv").open("w", encoding="utf-8", newline="\n") as out:
+        out.writelines(
+            "\t".join(link) + "\n" for link in sorted(spellings(snapshot_entries(path)))
         )
     meta = {
         "source": "Wiktionary",
