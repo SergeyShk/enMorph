@@ -27,7 +27,7 @@ An analysis is an `Analysis` object returned by the `analyze` and `analyze_many`
 | `pos` | `str` | UD part of speech: `NOUN`, `VERB`, `ADJ`, `DET`, `ADP` and so on |
 | `feats` | `dict[str, str]` | UD features: `{"Number": "Plur"}`; a new dictionary each time, changing it does not change the analysis |
 | `prob` | `float` | Share of the analysis among the analyses of the word; it sums to 1 over all of them |
-| `source` | `str` | Where the analysis comes from: `"dictionary"` - the word form is in the dictionary, `"rule"` - a rule by the shape of the token |
+| `source` | `str` | Where the analysis comes from: `"dictionary"` - the word form is in the dictionary, `"rule"` - a rule by the shape of the token, `"guess"` - a [guessed analysis](#guess) of an unknown word |
 
 ## Parts of speech and features { #ud }
 
@@ -61,4 +61,28 @@ The case of the word changes the order: the analyses of a word with a capital or
     ```
     [('good', 'ADJ', 0.761), ('well', 'ADV', 0.223), ('better', 'NOUN', 0.005)]
     [('May', 'PROPN', 0.775), ('may', 'AUX', 0.224)]
+    ```
+
+## Unknown words { #guess }
+
+A lowercase word that neither the dictionary nor the rules know gets guessed analyses, with `source` equal to `"guess"`:
+
+- a word with a hyphen is analyzed by its last part of an open class or a numeral: `post-lockdowns` is a form of `post-lockdown`; a word whose last part is a past participle is first of all an adjective, then a form of a verb: `covid-related` is the adjective `covid-related` and the participle of `covid-relate`, but after `co`, `de` and `re` it stays a verb (`re-zoomed`);
+- any other word is analyzed by the forms and inflection of the dictionary words with the same endings, which a model that reads the letters of the word chooses among: it learned from the words of the dictionary how a word of every part of speech and inflection ends, and prefers the features that the unknown words of the treebank have more often: `glorpiest` is the superlative of `glorpy`, `blorfed` the past of `blorf`.
+
+A guessed word has its forms, guessed too: `forms()` and `inflect()` work as for a word of the dictionary. `is_known` stays false for it. A word that no ending of the dictionary fits, such as `qzxw`, has no analyses, and a word with a capital or in capitals is a name of the rules ([order](#order)).
+
+=== "Code"
+
+    ``` python
+    [(a.lemma, a.pos, round(a.prob, 2)) for a in morph.analyze("covid-related")][:2]
+    glorpiest = morph.analyze("glorpiest")[0]
+    glorpiest.lemma, glorpiest.pos, glorpiest.source, glorpiest.inflect(Degree="Cmp")
+    ```
+
+=== "Result"
+
+    ```
+    [('covid-related', 'ADJ', 0.84), ('covid-relate', 'VERB', 0.09)]
+    ('glorpy', 'ADJ', 'guess', 'glorpier')
     ```

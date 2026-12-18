@@ -363,7 +363,7 @@ impl Dictionary {
     }
 
     /// Whether the dictionary has the word form: whether `analyze` finds it there or in the own
-    /// words, not by the rules
+    /// words, not by the rules or a guess
     pub fn is_known(&self, word: &str) -> bool {
         let word = normalized(word);
         self.lookup(&word).is_some() || self.is_own(&word)

@@ -19,7 +19,9 @@ make dictionary             # build the dictionary from the snapshot of Wiktiona
 uv run pre-commit install   # hooks: linters on commit, tests on push
 ```
 
-The Rust module is built when the package is installed into the environment; `uv run` rebuilds it when the files of `crates/` or `Cargo.toml` change. The dictionary `python/enmorph/data/en.dict` is not in git: `make dictionary` downloads the snapshot of the English entries of Wiktionary (a dataset on Hugging Face, checked by SHA-256) and turns it into a table with `scripts/export_wiktionary.py`, takes the counts of analyses from the training part of UD English EWT with `scripts/export_ud.py` (a pinned commit, checked by SHA-256) and builds the file with `crates/enmorph-build`. The full list of commands is in `make help`.
+The Rust module is built when the package is installed into the environment; `uv run` rebuilds it when the files of `crates/` or `Cargo.toml` change. The dictionary `python/enmorph/data/en.dict` is not in git: `make dictionary` downloads the snapshot of the English entries of Wiktionary (a dataset on Hugging Face, checked by SHA-256) and turns it into a table with `scripts/export_wiktionary.py`, takes the counts of analyses from the training part of UD English EWT with `scripts/export_ud.py` (a pinned commit, checked by SHA-256) and builds the file with `crates/enmorph-build`, which adds the weights of the paradigm model of unknown words `data/en-paradigms.bin`. The full list of commands is in `make help`.
+
+The paradigm model, which chooses the analyses of an unknown lowercase word among the forms of the dictionary words with its endings, is trained by `scripts/train_paradigms.py` (`uv run --with-editable . scripts/train_paradigms.py`, a few minutes on the CPU) on the words of the dictionary itself, weighted by how often the lowercase words of the training part of the treebank that the dictionary has not have their tags (`--treebanks`, the files that `scripts/export_ud.py` downloads to `target/ud/raw`): it writes `data/en-paradigms.bin`. A change of the dictionary words, tables or counts needs a new model: the dictionary is built without it (three arguments of `enmorph-build`), the model is trained with that dictionary, and the dictionary is built with the model. A model trained again replaces the one of the repository only when it chooses better on held-out lexemes and on the unknown words of the development parts of the treebanks.
 
 ## Checks
 
@@ -55,8 +57,8 @@ The pull request description answers two questions: what was done and why. If it
 - `python/enmorph/` - the Python package.
 - `tests/` - tests of the Python package.
 - `docs/` - MkDocs (Material) documentation, `mkdocs.yml` - its navigation.
-- `data/` - the table of closed classes (determiners, pronouns, prepositions, conjunctions, auxiliaries) after UD English EWT.
-- `scripts/` - `wiktionary_snapshot.py` makes the snapshot of Wiktionary, `export_wiktionary.py` and `export_ud.py` export it and the counts of the treebank, `conventions.py` holds the conventions of the dictionary, `smoke.py` checks the installed package before publishing, `notices.py` writes the licenses of the crates.
+- `data/` - the table of closed classes (determiners, pronouns, prepositions, conjunctions, auxiliaries) after UD English EWT and the weights of the paradigm model of unknown words.
+- `scripts/` - `wiktionary_snapshot.py` makes the snapshot of Wiktionary, `export_wiktionary.py` and `export_ud.py` export it and the counts of the treebank, `conventions.py` holds the conventions of the dictionary, `train_paradigms.py` trains the paradigm model (`data/en-paradigms.bin`), `smoke.py` checks the installed package before publishing, `notices.py` writes the licenses of the crates.
 - `.github/workflows/` - CI (`ci.yml`), publishing (`publish.yml`), documentation (`docs.yml`).
 
 The sdist is made of the files tracked by git (`sdist-generator = "git"`), so that `maturin build --locked` works on it with all the members of the workspace in place. It can only be made inside a git checkout: `uv build` and `python -m build` fail on an unpacked source archive, while `pip install` and `maturin build` of the sdist work anywhere.

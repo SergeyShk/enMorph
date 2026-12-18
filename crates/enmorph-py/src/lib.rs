@@ -1064,8 +1064,8 @@ impl Analyzer {
     /// Whether the dictionary has the word form
     ///
     /// Description:
-    ///     Whether analyze finds the word form in the dictionary, not by the rules; case does not
-    ///     matter
+    ///     Whether analyze finds the word form in the dictionary or among the own words, not by the
+    ///     rules or a guess; case does not matter
     ///
     /// Arguments:
     ///     word (str): The word form

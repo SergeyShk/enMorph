@@ -3,7 +3,7 @@
 **enMorph** is a morphological analyzer of English: a Rust core with a Python API. For a word form it will find the analyses in a dictionary - the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features - choose among them by the sentence and give the forms of a lexeme by their features: plurals, verb forms and degrees of comparison.
 
 !!! warning "Work in progress"
-    So far the analyzer finds the analyses of the words of its dictionary, analyzes punctuation, numbers, abbreviations and names by rules and gives the forms of a lexeme by their features; the choice by the sentence and other unknown words come in the next versions. Versions `0.1.0.devN` are published on TestPyPI.
+    So far the analyzer finds the analyses of the words of its dictionary and of own words, analyzes punctuation, numbers, abbreviations and names by rules, guesses unknown words and gives the forms of a lexeme by their features; the choice by the sentence comes in the next versions. Versions `0.1.0.devN` are published on TestPyPI.
 
 ## Installation
 
