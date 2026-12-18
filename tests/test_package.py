@@ -27,6 +27,7 @@ def test_metadata():
     assert enmorph.__all__ == sorted(enmorph.__all__)
     # The type of the description of a dictionary is imported on first use
     assert enmorph.DictionaryInfo.__required_keys__ == {"word_forms", "checksum"}
+    assert enmorph.ParadigmsInfo.__required_keys__ == set()
     with pytest.raises(AttributeError, match="has no attribute 'Analyse'"):
         enmorph.Analyse  # noqa: B018
 

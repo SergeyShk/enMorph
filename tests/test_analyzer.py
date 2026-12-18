@@ -5,7 +5,10 @@ import gc
 import itertools
 import os
 import pickle
+import subprocess
+import sys
 import threading
+import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -478,7 +481,7 @@ def test_analysis_repr(morph):
     assert "prob=1.23457e-07," in repr(tiny)
 
 
-@pytest.mark.parametrize("word", ["walks", "Qzxw"])
+@pytest.mark.parametrize("word", ["walks", "Qzxw", "blorfed", "covid-related"])
 def test_analysis_pickle_and_copy(morph, word):
     analysis = morph.analyze(word)[0]
     for clone in [
@@ -490,6 +493,7 @@ def test_analysis_pickle_and_copy(morph, word):
         assert clone.feats == analysis.feats
         assert clone.prob == analysis.prob
         assert clone.source == analysis.source
+        assert clone.forms() == analysis.forms()
 
 
 def test_analysis_cannot_be_made_with_an_unknown_source():
@@ -525,6 +529,7 @@ def test_dictionary_description(morph):
         "license",
         "ud_release",
         "treebanks",
+        "paradigms",
         "word_forms",
         "checksum",
     }
@@ -534,6 +539,12 @@ def test_dictionary_description(morph):
     assert info["ud_release"] == "r2.19"
     assert info["treebanks"] == {"UD_English-EWT": "CC BY-SA 4.0"}
     assert info["word_forms"] > 1_000_000 and 0 <= info["checksum"] < 2**32
+    # The paradigm model learned from this snapshot and the training part of EWT
+    paradigms = info["paradigms"]
+    assert (paradigms["snapshot"], paradigms["sha256"]) == (info["snapshot"], info["sha256"])
+    assert list(paradigms["treebanks"]) == ["en_ewt-ud-train.conllu"]
+    assert len(paradigms["treebanks"]["en_ewt-ud-train.conllu"]) == 64
+    assert 900_000 < paradigms["words"] < info["word_forms"]
     # A new dictionary every time
     info["source"] = "x"
     assert morph.dictionary_info["source"] == "Wiktionary"
@@ -553,8 +564,12 @@ def test_dictionary_description_of_another_builder(morph, tmp_path):
 
     meta = b'{"source": 1, "license": ["a"], "sha256": "x", "counts": {"release": 2, "treebanks": {"a": 1}}}'
     info = described(meta).dictionary_info
-    assert set(info) == {"sha256", "word_forms", "checksum"}
-    assert set(described(b"not json").dictionary_info) == {"word_forms", "checksum"}
+    # The dictionary has a paradigm model: its data are those of the description
+    assert set(info) == {"sha256", "paradigms", "word_forms", "checksum"}
+    assert info["paradigms"] == {}
+    assert set(described(b"not json").dictionary_info) == {"paradigms", "word_forms", "checksum"}
+    meta = b'{"paradigms": {"snapshot": 1, "sha256": "x", "treebanks": {"a": 1}, "words": true}}'
+    assert described(meta).dictionary_info["paradigms"] == {"sha256": "x"}
     assert described(b"[]").analyze("geese") == morph.analyze("geese")
 
 
@@ -700,6 +715,65 @@ def test_dictionary_covers_common_words(morph):
 
 def first(morph, word, pos):
     return next(a for a in morph.analyze(word) if a.pos == pos)
+
+
+def test_unknown_words_are_guessed(morph):
+    analyses = morph.analyze("blorfed")
+    assert {analysis.source for analysis in analyses} == {"guess"}
+    assert abs(sum(analysis.prob for analysis in analyses) - 1) < 1e-6
+    first = analyses[0]
+    assert (first.lemma, first.pos, first.feats["VerbForm"]) == ("blorf", "VERB", "Part")
+    assert first.inflect(VerbForm="Ger") == "blorfing"
+    assert {form.source for form in first.forms()} == {"guess"}
+    assert morph.analyze("blorfs")[0].inflect(Number="Sing") == "blorf"
+    assert morph.lemmatize(["glorpiest", "qzxw"]) == ["glorpy", "qzxw"]
+    # A verb with many forms of one spelling outweighs a noun of one form
+    assert morph.lemmatize(["zearned", "blorfing"]) == ["zearn", "blorf"]
+    assert not morph.is_known("blorfed")
+    # A capital makes a name
+    assert [analysis.source for analysis in morph.analyze("Blorfed")] == ["rule"]
+
+
+def test_words_with_a_hyphen_are_guessed_by_their_last_part(morph):
+    members = morph.analyze("ex-members")[0]
+    assert (members.lemma, members.pos, members.feats) == ("ex-member", "NOUN", {"Number": "Plur"})
+    assert members.inflect(Number="Sing") == "ex-member"
+    # A compound with a participle is an adjective first, with no other forms
+    related = morph.analyze("covid-related")
+    assert [(analysis.lemma, analysis.pos) for analysis in related[:2]] == [
+        ("covid-related", "ADJ"),
+        ("covid-relate", "VERB"),
+    ]
+    assert [form.word for form in related[0].forms()] == ["covid-related"]
+    assert related[0].inflect(Degree="Pos") == "covid-related"
+    assert morph.analyze("re-blorfed")[0].pos == "VERB"
+    # The present participle too
+    assert morph.analyze("money-saving")[0].pos == "ADJ"
+    # A guessed word takes the forms in use: no other spellings or old forms of its table
+    assert "dayz" in [form.word for form in morph.analyze("days")[0].forms()]
+    assert [form.word for form in morph.analyze("three-days")[0].forms()] == [
+        "three-day",
+        "three-days",
+    ]
+    assert "retacheth" not in [form.word for form in morph.analyze("retach")[0].forms()]
+
+
+def test_a_dictionary_without_the_paradigm_model_guesses_by_endings(morph, tmp_path):
+    # The weights of the model are the last section of the file
+    data = morph.path.read_bytes()
+    at = 16
+    while (end := at + 8 + (int.from_bytes(data[at : at + 8], "little") + 7) // 8 * 8) < len(data):
+        at = end
+    body = data[16:at] + bytes(8)
+    path = tmp_path / "plain.dict"
+    path.write_bytes(data[:12] + zlib.crc32(body).to_bytes(4, "little") + body)
+    plain = Analyzer(path, verify=True)
+    assert "paradigms" not in plain.dictionary_info
+    assert [(analysis.lemma, analysis.pos) for analysis in plain.analyze("blorfs")] == [
+        ("blorf", "NOUN"),
+        ("blorf", "VERB"),
+    ]
+    assert plain.analyze("geese") == morph.analyze("geese")
 
 
 def test_forms_of_a_lexeme(morph):
@@ -938,3 +1012,146 @@ def test_analyses_of_many_analyzers_in_a_thread(morph):
     assert [analysis.inflect(Number="Sing") for analysis in analyses] == ["goose"] * 6
     del analyzers
     assert analyses[0].forms()[0].word == "goose"
+
+
+def words_of(analysis):
+    return [form.word for form in analysis.forms()]
+
+
+def test_own_words(morph):
+    own = Analyzer(words={"glog": ("blog", "VERB"), "zouse": ("mouse", "NOUN")})
+    analysis = own.analyze("glogged")[0]
+    assert (analysis.lemma, analysis.pos, analysis.source) == ("glog", "VERB", "dictionary")
+    assert analysis.inflect(VerbForm="Ger") == "glogging"
+    assert "glogs" in words_of(analysis)
+    # The stem of the sample is its own: zouse like mouse is zice
+    assert own.lemmatize(["glogs", "the", "zice"]) == ["glog", "the", "zouse"]
+    assert own.is_known("GLOGGED")
+    # Another analyzer does not have them
+    assert morph.analyze("glogged")[0].source == "guess"
+
+
+def test_own_words_of_a_pair_or_several_parts_of_speech():
+    # A pair as a list, as JSON gives it, and two parts of speech of the sample
+    own = Analyzer(words={"glog": ["blog", "VERB"], "zround": ("round", "ADJ,NOUN")})
+    assert own.analyze("glogs")[0].lemma == "glog"
+    assert {analysis.pos for analysis in own.analyze("zround")} == {"ADJ", "NOUN"}
+    assert own.analyze("zrounder")[0].feats == {"Degree": "Cmp"}
+    # An empty part of speech is none
+    own = Analyzer(words={"zqship": ("situationship", "")})
+    assert own.analyze("zqships")[0].lemma == "zqship"
+
+
+def test_the_case_of_a_sample_chooses_its_lexemes():
+    # boomer is a noun, Boomer a noun and a name
+    own = Analyzer(words={"zqboomer": "boomer"})
+    assert [(a.lemma, a.pos) for a in own.analyze("zqboomers")] == [("zqboomer", "NOUN")]
+    own = Analyzer(words={"zqboomer": ("Boomer", "PROPN"), "zorkland": "England"})
+    assert own.analyze("zqboomer")[0].lemma == "Zqboomer"
+    assert own.analyze("zorkland")[0].lemma == "Zorkland"
+
+
+def test_own_word_as_a_sample_of_another():
+    own = Analyzer(words={"glog": ("blog", "VERB"), "zlog": "glog"})
+    assert own.analyze("zlogged")[0].lemma == "zlog"
+
+
+def test_many_own_words_are_added_at_once():
+    # Every second word takes the word before it as its sample
+    words, word = {"glog": ("blog", "VERB")}, "glog"
+    for number in range(2000):
+        sample = word if number % 2 else "glog"
+        word = "zq" + "".join(chr(ord("a") + int(digit)) for digit in f"{number:04d}") + "log"
+        words[word] = sample
+    start = time.perf_counter()
+    own = Analyzer(words=words)
+    assert time.perf_counter() - start < 3
+    assert own.analyze(word + "ged")[0].lemma == word
+
+
+def test_own_words_take_no_old_forms_and_keep_other_words(morph):
+    own = Analyzer(words={"zqlearn": ("learn", "VERB")})
+    assert "learneth" in words_of(morph.analyze("learn")[0])
+    assert "zqlearneth" not in words_of(own.analyze("zqlearn")[0])
+    assert not own.is_known("zqlearneth")
+    for word in ("learned", "geese", "travelled"):
+        assert own.analyze(word) == morph.analyze(word)
+        assert words_of(own.analyze(word)[0]) == words_of(morph.analyze(word)[0])
+
+
+OWN_WORDS_PICKLE = """
+import pickle, sys
+data = sys.stdin.buffer.read()
+own, analyses = pickle.loads(data)
+again, _ = pickle.loads(data)
+print(own is again, [[form.word for form in analysis.forms()] for analysis in analyses])
+"""
+
+
+def test_pickle_keeps_own_words():
+    # An unpickled analysis of an own word has its forms, not those of its sample
+    own = Analyzer(words={"zouse": ("mouse", "NOUN"), "glog": ("blog", "VERB")})
+    analyses = [own.analyze("zice")[0], own.analyze("glogged")[0]]
+    forms = [words_of(analysis) for analysis in analyses]
+    assert forms[0] == ["zouse", "zice", "zouses"]
+    restored = pickle.loads(pickle.dumps(analyses))
+    assert [words_of(analysis) for analysis in restored] == forms
+    assert words_of(pickle.loads(pickle.dumps(analyses[1]))) == forms[1]
+    assert pickle.loads(pickle.dumps(own)) is own
+    # Pickle keeps the words as text, the dictionary of the package without its path
+    text = own.__reduce__()[1][2]
+    assert text == "zouse\tmouse\tNOUN\nglog\tblog\tVERB\n"
+    assert enmorph._enmorph._analyzer(own.path, False, text) is own
+    assert analyses[0].__reduce__()[1][6].__reduce__()[1] == (None, False, text)
+    # A part of speech is kept without the spaces around it
+    pair = Analyzer(words={"zround": ("round", " ADJ, NOUN")})
+    assert pair.__reduce__()[1][2] == "zround\tround\tADJ,NOUN\n"
+    assert pickle.loads(pickle.dumps(pair)) is pair
+    assert pickle.loads(pickle.dumps(pair.analyze("zrounds"))) == pair.analyze("zrounds")
+    # A new process makes the analyzer once, for the analyzer and the analyses of every pickle
+    result = subprocess.run(
+        [sys.executable, "-X", "utf8", "-c", OWN_WORDS_PICKLE],
+        input=pickle.dumps((own, analyses)),
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+    assert result.stdout.decode().strip() == f"True {forms}"
+
+
+def test_pickle_keeps_own_words_of_a_file(morph, tmp_path):
+    path = tmp_path / "en.dict"
+    path.write_bytes(morph.path.read_bytes())
+    own = Analyzer(path, words={"glog": ("blog", "VERB")}, verify=True)
+    assert pickle.loads(pickle.dumps(own)) is own
+    data = pickle.dumps(own.analyze_many(["glogged"]))
+    assert pickle.loads(data)[0][0].__reduce__()[1][6].__reduce__()[1][:2] == (str(path), True)
+    # The words of a file that is gone come with the dictionary of the package
+    del own
+    gc.collect()
+    path.unlink()
+    restored = pickle.loads(data)[0][0]
+    assert restored.__reduce__()[1][6].__reduce__()[1][:2] == (None, False)
+    assert restored.inflect(VerbForm="Ger") == "glogging"
+
+
+@pytest.mark.parametrize(
+    ("words", "error", "message"),
+    [
+        ({"glog": "qzxw"}, ValueError, "is not in the dictionary"),
+        ({"glog": "blog"}, ValueError, "lexemes of several parts of speech"),
+        ({"glog": ("blog", "INTJ")}, ValueError, "has no lexemes of INTJ"),
+        ({"glog": ("blog", "VERB,INTJ")}, ValueError, "has no lexemes of INTJ"),
+        ({"glog": ("blog", "VERB,")}, ValueError, "have an empty one"),
+        ({"glog": ("mouse", "NOUN")}, ValueError, 'needs the ending "ouse"'),
+        ({"g log": ("blog", "VERB")}, ValueError, "a space"),
+        ({"glog": ("blog", "NOUN", "VERB")}, TypeError, "words must map"),
+        ({"glog": 1}, TypeError, "words must map"),
+        ({1: "blog"}, TypeError, "words must map"),
+        ("glog\tblog\n", TypeError, "words must map"),
+        (["glog"], TypeError, "words must map"),
+    ],
+)
+def test_wrong_own_words(words, error, message):
+    with pytest.raises(error, match=message):
+        Analyzer(words=words)

@@ -27,12 +27,16 @@ pub(crate) const CAPITAL: u32 = 1 << 19;
 pub(crate) const UPPER: u32 = 1 << 20;
 /// Bits of the UD tag in a form of a table
 pub(crate) const UD_BITS: u32 = 0xFFFF;
+/// The longest ending in letters that guesses an unknown word
+pub(crate) const MAX_ENDING: usize = 5;
+/// An ending that fewer word forms of the dictionary have is a mark of a word, not a sample
+pub(crate) const MIN_ENDING_COUNT: u32 = 3;
 /// Largest dictionary file: offsets into the lists of analyses are of 32 bits
 pub(crate) const MAX_FILE: u64 = 1 << 31;
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const HEADER: usize = 16;
 const ALIGN: usize = 8;
-const SECTIONS: usize = 10;
+const SECTIONS: usize = 14;
 
 /// Contents of a dictionary for writing into a file
 #[cfg(any(test, feature = "build"))]
@@ -61,6 +65,18 @@ pub(crate) struct Sections {
     /// Lists of analyses in the order of their probability: the length with `HAS_PROBABILITIES` if
     /// the list has them, `(table << 16) | form` of every analysis, then their probabilities
     pub records: Vec<u32>,
+    /// Automaton "ending of a word form - start of its list in `guess_records`" for guessing
+    /// unknown words
+    pub guesses: Vec<u8>,
+    /// Lists of the forms of tables for an ending, the most frequent in texts first: the length,
+    /// then `(table << 16) | form` and the number of word forms of the dictionary with the ending
+    /// of each
+    pub guess_records: Vec<u32>,
+    /// How often texts have every UD tag, plus one: the weight of a word form of the tag in
+    /// guessing without the paradigm model
+    pub tag_weights: Vec<u32>,
+    /// Weights of the paradigm model (`scripts/train_paradigms.py`); empty without a model
+    pub paradigm_model: Vec<u8>,
 }
 
 /// Bounds of the sections in the bytes of the file
@@ -76,18 +92,24 @@ pub(crate) struct Layout {
     pub tables: Range<usize>,
     pub words: Range<usize>,
     pub records: Range<usize>,
+    pub guesses: Range<usize>,
+    pub guess_records: Range<usize>,
+    pub tag_weights: Range<usize>,
+    pub paradigm_model: Range<usize>,
     /// CRC32 of the file after its header
     pub checksum: u32,
 }
 
 impl Layout {
     /// Sections of numbers read right from the file and the size of their numbers in bytes
-    pub fn numbers(&self) -> [(&Range<usize>, usize); 4] {
+    pub fn numbers(&self) -> [(&Range<usize>, usize); 6] {
         [
             (&self.paradigm_offsets, 4),
             (&self.paradigms, 4),
             (&self.tables, 4),
             (&self.records, 4),
+            (&self.guess_records, 4),
+            (&self.tag_weights, 4),
         ]
     }
 }
@@ -112,6 +134,10 @@ pub(crate) fn write(sections: &Sections) -> Vec<u8> {
     section(&u32_bytes(&sections.tables));
     section(&sections.words);
     section(&u32_bytes(&sections.records));
+    section(&sections.guesses);
+    section(&u32_bytes(&sections.guess_records));
+    section(&u32_bytes(&sections.tag_weights));
+    section(&sections.paradigm_model);
     let checksum = crc32fast::hash(&out[HEADER..]);
     out[12..HEADER].copy_from_slice(&checksum.to_le_bytes());
     out
@@ -182,6 +208,10 @@ pub(crate) fn layout(data: &[u8], checked: bool) -> Result<Layout, Error> {
         tables: section(4)?,
         words: section(1)?,
         records: section(4)?,
+        guesses: section(1)?,
+        guess_records: section(4)?,
+        tag_weights: section(4)?,
+        paradigm_model: section(1)?,
         checksum: 0,
     };
     if at != data.len() {
@@ -479,6 +509,7 @@ pub(crate) mod tests {
             tables: vec![0, 0],
             words: vec![1, 2, 3],
             records: vec![1, 0],
+            ..Sections::default()
         }
     }
 
@@ -544,21 +575,21 @@ pub(crate) mod tests {
             assert!(layout(broken, true).is_err());
         }
         let mut other = data.clone();
-        other[8] = 0;
+        other[8] = 1;
         assert!(
             layout(&other, true)
                 .err()
                 .unwrap()
                 .to_string()
-                .contains("format version 0, supported 1: build the dictionary again")
+                .contains("format version 1, supported 2: build the dictionary again")
         );
-        other[8] = 2;
+        other[8] = 3;
         assert!(
             layout(&other, true)
                 .err()
                 .unwrap()
                 .to_string()
-                .contains("format version 2, supported 1: the dictionary is of a newer enMorph")
+                .contains("format version 3, supported 2: the dictionary is of a newer enMorph")
         );
         let mut foreign = data.clone();
         foreign[0] = b'X';

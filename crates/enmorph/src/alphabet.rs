@@ -88,6 +88,28 @@ impl Alphabet {
         Some(key)
     }
 
+    /// Adds the letters of a word that the alphabet has not, in lower case, to its free bytes:
+    /// own words may have them. `false` if the bytes are not enough
+    pub fn extend(&mut self, word: &str) -> bool {
+        for letter in word.chars().flat_map(char::to_lowercase) {
+            if self.code(letter).is_some() {
+                continue;
+            }
+            let Some(code) = (1..=u8::MAX).find(|&code| self.letters[usize::from(code)] == '\0')
+            else {
+                return false;
+            };
+            self.letters[usize::from(code)] = letter;
+            if letter.is_ascii() {
+                self.ascii[letter as usize] = code;
+            } else {
+                let at = (self.other).partition_point(|&(known, _)| known < letter);
+                self.other.insert(at, (letter, code));
+            }
+        }
+        true
+    }
+
     /// Spelling of the bytes of a key
     pub fn decode(&self, bytes: &[u8]) -> String {
         bytes

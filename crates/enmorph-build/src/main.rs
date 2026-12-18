@@ -1,10 +1,11 @@
 //! Builder of the dictionary of enMorph: `enmorph-build <export directory> <counts directory>
-//! <dictionary file>`. The export is `lexemes.tsv` (lemma, part of speech, form, features,
+//! <dictionary file> [<paradigm model>]`. The export is `lexemes.tsv` (lemma, part of speech, form, features,
 //! `variant` for another spelling or a rare form, `old` for an old or nonstandard form or `_`, the
 //! place in the table of the source or `_`), `variants.tsv` (lemma, part of speech, the lemma of
 //! its spelling in another region, in lower case) and `meta.json`, written by
 //! `scripts/export_wiktionary.py`; the counts are `analyses.tsv`, `pos.tsv` and `sources.json`,
-//! written by `scripts/export_ud.py`
+//! written by `scripts/export_ud.py`; the paradigm model is a file of
+//! `scripts/train_paradigms.py`, `-` or none for a dictionary without it
 
 mod frequencies;
 
@@ -202,17 +203,41 @@ impl Json<'_> {
     }
 }
 
-fn build(export: &Path, counts: &Path, output: &Path) -> Result<usize, Error> {
+fn build(
+    export: &Path,
+    counts: &Path,
+    output: &Path,
+    paradigms: Option<&Path>,
+) -> Result<usize, Error> {
     let mut builder = Builder::new();
-    builder.meta(joined(
+    let mut meta = joined(
         &read(&export.join("meta.json"))?,
         &read(&counts.join("sources.json"))?,
-    )?);
+    )?;
+    if let Some(paradigms) = paradigms {
+        let weights = fs::read(paradigms)
+            .map_err(|err| Error::Build(format!("{}: {err}", paradigms.display())))?;
+        let sources = Builder::paradigm_sources(&weights).map_err(|err| within(paradigms, err))?;
+        if !json_object(&sources) {
+            return Err(within(
+                paradigms,
+                Error::Build("the sources of the model are not an object of JSON".into()),
+            ));
+        }
+        // The description ends with the object of the counts that `joined` closed
+        meta.truncate(meta.len() - 1);
+        meta.push_str(&format!(", \"paradigms\": {sources}}}"));
+        (builder.paradigm_model(weights)).map_err(|err| within(paradigms, err))?;
+    }
+    builder.meta(meta);
     let mut counts = Counts::read(
         &read(&counts.join("analyses.tsv"))?,
         &read(&counts.join("pos.tsv"))?,
     )
     .map_err(|err| within(counts, err))?;
+    for (pos, feats, count) in counts.tags() {
+        builder.add_tag_frequency(pos, plain(feats), count)?;
+    }
     let variants = read(&export.join("variants.tsv"))?;
     let mut spellings = Spellings::read(&variants).map_err(|err| within(export, err))?;
     let lexemes = export.join("lexemes.tsv");
@@ -317,11 +342,28 @@ fn plain(feats: &str) -> &str {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [export, counts, output] = args.as_slice() else {
-        eprintln!("usage: enmorph-build <export directory> <counts directory> <dictionary file>");
-        return ExitCode::FAILURE;
+    let (export, counts, output, paradigms) = match args.as_slice() {
+        [export, counts, output] => (export, counts, output, None),
+        [export, counts, output, paradigms] => (
+            export,
+            counts,
+            output,
+            (paradigms != "-").then(|| Path::new(paradigms)),
+        ),
+        _ => {
+            eprintln!(
+                "usage: enmorph-build <export directory> <counts directory> <dictionary file> \
+                 [<paradigm model>]"
+            );
+            return ExitCode::FAILURE;
+        }
     };
-    match build(Path::new(export), Path::new(counts), Path::new(output)) {
+    match build(
+        Path::new(export),
+        Path::new(counts),
+        Path::new(output),
+        paradigms,
+    ) {
         Ok(size) => {
             println!("{output}: {size} bytes");
             ExitCode::SUCCESS
@@ -404,7 +446,9 @@ mod tests {
         let output = dir.join("en.dict");
         let error = |lexemes: &str, output: &Path| {
             fs::write(export.join("lexemes.tsv"), lexemes).unwrap();
-            build(&export, &counts, output).unwrap_err().to_string()
+            build(&export, &counts, output, None)
+                .unwrap_err()
+                .to_string()
         };
         let line = "house\tNOUN\thouse\t_\t_\t_\n";
         let message = error(&format!("{line}house\tNOUN\tHouses\t_\t_\t_\n"), &output);
@@ -428,18 +472,22 @@ mod tests {
         fs::write(export.join("lexemes.tsv"), line).unwrap();
         // An error of the counts names its file once
         fs::write(counts.join("analyses.tsv"), "a\tNOUN\ta\t_\tmany\n").unwrap();
-        let message = build(&export, &counts, &output).unwrap_err().to_string();
+        let message = build(&export, &counts, &output, None)
+            .unwrap_err()
+            .to_string();
         assert!(message.contains("analyses.tsv:1: wrong count"), "{message}");
         assert_eq!(message.matches("build error").count(), 1, "{message}");
         fs::write(counts.join("analyses.tsv"), "").unwrap();
         fs::write(export.join("variants.tsv"), "colour\tNOUN\n").unwrap();
-        let message = build(&export, &counts, &output).unwrap_err().to_string();
+        let message = build(&export, &counts, &output, None)
+            .unwrap_err()
+            .to_string();
         assert!(message.contains("variants.tsv:1: wrong line"), "{message}");
         fs::write(export.join("variants.tsv"), "").unwrap();
         fs::write(export.join("meta.json"), "[]").unwrap();
         assert!(error(line, &output).contains("not an object of JSON"));
         fs::write(export.join("meta.json"), "{}").unwrap();
-        assert!(build(&export, &counts, &output).is_ok());
+        assert!(build(&export, &counts, &output, None).is_ok());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -481,7 +529,7 @@ mod tests {
         .unwrap();
         fs::write(counts.join("sources.json"), "{\"release\": \"r2.19\"}").unwrap();
         let output = dir.join("en.dict");
-        build(&export, &counts, &output).unwrap();
+        build(&export, &counts, &output, None).unwrap();
         let dictionary = enmorph::Dictionary::open(&output).unwrap();
         assert_eq!(
             dictionary.meta(),

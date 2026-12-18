@@ -7,9 +7,17 @@ use crate::Error;
 use crate::alphabet::{Alphabet, MAX_KEY};
 use crate::dictionary::cased;
 use crate::format::{
-    self, CAPITAL, HAS_PROBABILITIES, LEMMA_ONLY, MAX_LIST, OLD, PROBABILITY_SCALE, Sections,
-    UPPER, VARIANT,
+    self, CAPITAL, HAS_PROBABILITIES, LEMMA_ONLY, MAX_ENDING, MAX_LIST, MIN_ENDING_COUNT, OLD,
+    PROBABILITY_SCALE, Sections, UPPER, VARIANT,
 };
+
+/// Parts of speech whose forms guess unknown words: the closed classes are in the dictionary
+const GUESSED: [&str; 4] = ["NOUN", "ADJ", "VERB", "ADV"];
+/// A table of fewer lexemes is more an exception than a sample for guessing
+const MIN_TABLE_LEXEMES: usize = 3;
+/// How many of the most frequent forms of tables an ending keeps for guessing: the paradigm model
+/// chooses among them, guessing without it takes the first of them
+const MAX_GUESSES: usize = 30;
 
 /// Names of the features of Universal Dependencies: the universal ones and those of English EWT
 const UD_FEATURES: [&str; 29] = [
@@ -58,6 +66,10 @@ pub struct Builder {
     meta: String,
     /// Forms of a lexeme: the form and its normalized features, and what is known of it
     lexemes: BTreeMap<(String, String), BTreeMap<(String, String), Form>>,
+    /// How often texts have a part of speech with normalized features
+    tag_frequencies: HashMap<(String, String), u32>,
+    /// Weights of the paradigm model; empty without a model
+    paradigm_model: Vec<u8>,
 }
 
 /// Place of an analysis in the list of its word form
@@ -336,6 +348,37 @@ impl Builder {
         Ok(())
     }
 
+    /// Adds to how often texts have a part of speech with features, up to `u32::MAX`: a form of a
+    /// table guesses unknown words by the number of its word forms with an ending times this
+    /// number and one. Every call adds, also for features written in another order
+    pub fn add_tag_frequency(
+        &mut self,
+        pos: &str,
+        feats: &str,
+        frequency: u32,
+    ) -> Result<(), Error> {
+        let feats = normalized(feats)?;
+        let total = (self.tag_frequencies)
+            .entry((pos.to_owned(), feats))
+            .or_default();
+        *total = total.saturating_add(frequency);
+        Ok(())
+    }
+
+    /// Sets the weights of the paradigm model, a file of `scripts/train_paradigms.py`, that
+    /// chooses the analyses of an unknown lowercase word among the forms of the dictionary words
+    /// with its endings
+    pub fn paradigm_model(&mut self, weights: Vec<u8>) -> Result<&mut Self, Error> {
+        crate::dictionary::ParadigmModel::parse(&weights)?;
+        self.paradigm_model = weights;
+        Ok(self)
+    }
+
+    /// The data a paradigm model was trained on, a JSON object of `scripts/train_paradigms.py`
+    pub fn paradigm_sources(weights: &[u8]) -> Result<String, Error> {
+        crate::dictionary::paradigm_sources(weights)
+    }
+
     fn form(
         &mut self,
         lemma: &str,
@@ -356,6 +399,10 @@ impl Builder {
         let mut paradigms: Interned<Vec<u32>> = Interned::default();
         let mut tables: Interned<(u32, Vec<u32>)> = Interned::default();
         let mut words: BTreeMap<&str, Vec<Listed>> = BTreeMap::new();
+        // Forms of the open classes that may guess unknown words: the word, `(table << 16) | form`
+        // and the weight of the tag; and the number of lexemes of every table
+        let mut samples: Vec<(&str, u32, u64)> = Vec::new();
+        let mut lexemes_of: HashMap<u32, usize> = HashMap::new();
         for ((lemma, pos), forms) in &self.lexemes {
             let mut rows = Vec::with_capacity(forms.len() + 1);
             for ((form, feats), info) in forms {
@@ -409,7 +456,20 @@ impl Builder {
                     });
                 }
             }
+            // A lowercase unknown word is no name: a lemma with capitals (`American`) guesses
+            // nothing
+            if !GUESSED.contains(&pos.as_str()) || lemma.chars().any(char::is_uppercase) {
+                continue;
+            }
+            *lexemes_of.entry(table).or_default() += 1;
+            for (form, row) in rows.iter().enumerate() {
+                if row.flags & (LEMMA_ONLY | VARIANT | OLD) == 0 {
+                    let weight = self.tag_frequency(pos, row.feats);
+                    samples.push((row.word, table << 16 | form as u32, u64::from(weight) + 1));
+                }
+            }
         }
+        let (guesses, guess_records) = guess_index(&samples, &lexemes_of)?;
 
         let alphabet = alphabet(words.keys().copied());
         let letters = Alphabet::new(&alphabet).map_err(|err| match err {
@@ -455,6 +515,9 @@ impl Builder {
             .iter()
             .flat_map(|(paradigm, cells)| std::iter::once(*paradigm).chain(cells.iter().copied()))
             .collect();
+        let tag_weights = (tags.items.iter())
+            .map(|(pos, feats)| self.tag_frequency(pos, feats).saturating_add(1))
+            .collect();
         let (ud_strings, ud_tags) = ud_tables(&tags.items)?;
         Ok(format::write(&Sections {
             meta: self.meta.clone(),
@@ -467,7 +530,17 @@ impl Builder {
             tables: table_numbers,
             words: automaton.into_inner().map_err(build_error)?,
             records,
+            guesses,
+            guess_records,
+            tag_weights,
+            paradigm_model: self.paradigm_model.clone(),
         }))
+    }
+
+    /// How often texts have a part of speech with features, as `add_tag_frequency` added them
+    fn tag_frequency(&self, pos: &str, feats: &str) -> u32 {
+        let key = (pos.to_owned(), feats.to_owned());
+        self.tag_frequencies.get(&key).copied().unwrap_or(0)
     }
 }
 
@@ -489,6 +562,66 @@ fn table_of(
         .map(|row| row.flags | u32::from(row.ud))
         .collect();
     Ok((paradigm, cells))
+}
+
+/// The index of guessing: an automaton of endings of word forms and the lists of the forms of
+/// tables with each ending, the most frequent first, with their numbers of word forms. An ending
+/// keeps only what its shorter ending does not tell: a list equal to it is left out
+fn guess_index(
+    samples: &[(&str, u32, u64)],
+    lexemes_of: &HashMap<u32, usize>,
+) -> Result<(Vec<u8>, Vec<u32>), Error> {
+    // Number of word forms and their weight by the frequency of the tag
+    let mut counts: BTreeMap<&str, HashMap<u32, (u32, u64)>> = BTreeMap::new();
+    for &(word, record, weight) in samples {
+        if lexemes_of.get(&(record >> 16)).copied().unwrap_or(0) < MIN_TABLE_LEXEMES {
+            continue;
+        }
+        let starts: Vec<usize> = word.char_indices().map(|(at, _)| at).collect();
+        // The stem of a guessed word keeps one letter at least
+        for length in 1..=MAX_ENDING.min(starts.len().saturating_sub(1)) {
+            let ending = &word[starts[starts.len() - length]..];
+            let count = counts.entry(ending).or_default().entry(record).or_default();
+            count.0 += 1;
+            count.1 += weight;
+        }
+    }
+    let lists: BTreeMap<&str, Vec<(u32, u32)>> = counts
+        .into_iter()
+        .filter(|(_, forms)| {
+            forms.values().map(|&(count, _)| count).sum::<u32>() >= MIN_ENDING_COUNT
+        })
+        .map(|(ending, forms)| {
+            let mut forms: Vec<(u32, (u32, u64))> = forms.into_iter().collect();
+            forms.sort_by_key(|&(record, (_, weight))| (Reverse(weight), record));
+            forms.truncate(MAX_GUESSES);
+            let forms = (forms.into_iter())
+                .map(|(record, (count, _))| (record, count))
+                .collect();
+            (ending, forms)
+        })
+        .collect();
+    let mut records = Vec::new();
+    let mut offsets: HashMap<&[(u32, u32)], u64> = HashMap::new();
+    let mut automaton = MapBuilder::memory();
+    for (ending, forms) in &lists {
+        let shorter = ending.char_indices().nth(1).map(|(at, _)| &ending[at..]);
+        if shorter.is_some_and(|shorter| lists.get(shorter) == Some(forms)) {
+            continue;
+        }
+        let offset = *offsets.entry(forms).or_insert_with(|| {
+            let offset = records.len() as u64;
+            records.push(forms.len() as u32);
+            for &(record, count) in forms.iter() {
+                records.extend([record, count]);
+            }
+            offset
+        });
+        automaton
+            .insert(ending.as_bytes(), offset)
+            .map_err(build_error)?;
+    }
+    Ok((automaton.into_inner().map_err(build_error)?, records))
 }
 
 /// List of analyses as the section `records` keeps it

@@ -4,7 +4,7 @@ Every analysis knows its lexeme - the forms of the word with the same lemma and 
 
 ## Forms of the lexeme { #forms }
 
-`forms()` returns the forms as analyses like those of `analyze`, with `prob` equal to 1. The lemma goes first, then the paradigm: for a verb or an auxiliary the infinitive, the gerund, the participles and the finite forms by mood, tense, number and person, for a noun or a name by number, for an adjective or an adverb by degree, for a pronoun or a determiner by number, person, gender and case. Variants - other spellings, contractions, misspellings, archaic and nonstandard forms - follow the paradigm. An analysis equals its form from `forms()`: the probability takes no part in the comparison. An analysis of a [rule](analysis.md#order) is its only form.
+`forms()` returns the forms as analyses like those of `analyze`, with `prob` equal to 1. The lemma goes first, then the paradigm: for a verb or an auxiliary the infinitive, the gerund, the participles and the finite forms by mood, tense, number and person, for a noun or a name by number, for an adjective or an adverb by degree, for a pronoun or a determiner by number, person, gender and case. Variants - other spellings, contractions, misspellings, archaic and nonstandard forms - follow the paradigm. An analysis equals its form from `forms()`: the probability takes no part in the comparison. An analysis of a [rule](analysis.md#order) is its only form, a [guessed](analysis.md#guess) word has the forms in use of the table it was guessed by, and an [own word](analyzer.md#words) those of its sample.
 
 === "Code"
 
