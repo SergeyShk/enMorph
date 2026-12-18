@@ -10,6 +10,8 @@ pub enum Error {
     Format(String),
     /// Wrong data for building a dictionary
     Build(String),
+    /// An own word does not follow its sample
+    Word(String),
 }
 
 impl fmt::Display for Error {
@@ -18,6 +20,7 @@ impl fmt::Display for Error {
             Error::Io(err) => write!(f, "{err}"),
             Error::Format(msg) => write!(f, "wrong dictionary format: {msg}"),
             Error::Build(msg) => write!(f, "dictionary build error: {msg}"),
+            Error::Word(msg) => write!(f, "{msg}"),
         }
     }
 }

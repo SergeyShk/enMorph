@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from os import PathLike
 from pathlib import Path
 from typing import final
@@ -61,10 +61,14 @@ def _analysis(
 ) -> Analysis:
     """Restores an analysis from pickle"""
 
-def _analyzer(path: str | PathLike[str], verify: bool = False) -> Analyzer:
+def _analyzer(
+    path: str | PathLike[str], verify: bool = False, words: str | None = None
+) -> Analyzer:
     """Restores an analyzer from pickle"""
 
-def _analyses_analyzer(path: str | PathLike[str] | None = None, verify: bool = False) -> Analyzer:
+def _analyses_analyzer(
+    path: str | PathLike[str] | None = None, verify: bool = False, words: str | None = None
+) -> Analyzer:
     """Restores the analyzer of analyses from pickle"""
 
 @final
@@ -76,6 +80,7 @@ class Analyzer:
         path: str | PathLike[str] | None = None,
         *,
         verify: bool = False,
+        words: Mapping[str, str | Sequence[str]] | None = None,
     ) -> Analyzer: ...
     @property
     def path(self) -> Path:

@@ -35,7 +35,7 @@ mod ud;
 pub use builder::Builder;
 #[doc(hidden)]
 pub use dictionary::GuessCandidate;
-pub use dictionary::{Analysis, Dictionary, Entry, Source};
+pub use dictionary::{Analysis, Dictionary, Entry, Sample, Source};
 pub use error::Error;
 pub use ud::UdTag;
 

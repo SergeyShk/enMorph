@@ -18,6 +18,7 @@ use once::BuildOnce;
 
 mod guess;
 mod once;
+mod own;
 mod paradigm;
 mod weights;
 
@@ -25,6 +26,7 @@ mod weights;
 pub(crate) use paradigm::{Model as ParadigmModel, sources as paradigm_sources};
 
 pub use guess::GuessCandidate;
+pub use own::Sample;
 
 /// Where an analysis comes from
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +144,8 @@ pub struct Dictionary {
     rules: Rules,
     /// The paradigm model, read on the first guess and shared by the copies
     paradigms: Arc<BuildOnce<Result<paradigm::Paradigms, String>>>,
+    /// Own words, shared by the copies until one adds others
+    own_words: Arc<own::OwnWords>,
 }
 
 impl std::fmt::Debug for Dictionary {
@@ -223,6 +227,7 @@ impl Dictionary {
             table_offsets: Vec::new(),
             rules: Rules::default(),
             paradigms: Arc::default(),
+            own_words: Arc::default(),
             layout,
             storage: Arc::clone(&storage),
         };
@@ -312,8 +317,13 @@ impl Dictionary {
         analyses
     }
 
-    /// Analyses of a normalized word form in the dictionary
+    /// Analyses of a normalized word form in the dictionary and its own words
     fn found(&self, word: &str) -> Vec<Analysis> {
+        self.with_own(word, self.in_dictionary(word))
+    }
+
+    /// Analyses of a normalized word form in the dictionary
+    fn in_dictionary(&self, word: &str) -> Vec<Analysis> {
         let Some((key, offset)) = self.lookup(word) else {
             return Vec::new();
         };
@@ -352,9 +362,11 @@ impl Dictionary {
         analyses
     }
 
-    /// Whether the dictionary has the word form: whether `analyze` finds it there, not by the rules
+    /// Whether the dictionary has the word form: whether `analyze` finds it there or in the own
+    /// words, not by the rules
     pub fn is_known(&self, word: &str) -> bool {
-        self.lookup(&normalized(word)).is_some()
+        let word = normalized(word);
+        self.lookup(&word).is_some() || self.is_own(&word)
     }
 
     /// The key of a word and the start of its list of analyses
@@ -394,8 +406,9 @@ impl Dictionary {
         let Some(lexeme) = self.lexeme(entry, &analysis.word) else {
             return Vec::new();
         };
+        let own = self.is_own_analysis(analysis);
         (0..lexeme.cells.len())
-            .filter(|&form| lexeme.cells[form] & LEMMA_ONLY == 0)
+            .filter(|&form| self.takes_form(&lexeme, form, own))
             .filter_map(|form| self.form(&lexeme, form, analysis.source))
             .collect()
     }
@@ -422,6 +435,7 @@ impl Dictionary {
             });
         };
         let lexeme = self.lexeme(entry, &analysis.word)?;
+        let own_word = self.is_own_analysis(analysis);
         let own_form = usize::from(entry.form);
         let own = *lexeme.cells.get(own_form)?;
         let cell = |form: usize| lexeme.cells[form];
@@ -464,7 +478,7 @@ impl Dictionary {
                 .unwrap_or(form)
         };
         let candidates = (0..lexeme.cells.len())
-            .filter(|&form| cell(form) & LEMMA_ONLY == 0)
+            .filter(|&form| self.takes_form(&lexeme, form, own_word))
             .filter_map(|form| {
                 let tag = self.ud.get((cell(form) & UD_BITS) as u16)?;
                 if !fits(tag, feats) {

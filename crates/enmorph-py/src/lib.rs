@@ -1,7 +1,8 @@
 //! Python module `enmorph._enmorph`
 
+use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::ErrorKind;
@@ -14,8 +15,8 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::{MutexExt, PyOnceLock};
 use pyo3::types::{
-    PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyIterator, PyList, PyString, PyWeakrefMethods,
-    PyWeakrefReference,
+    PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyIterator, PyList, PyString, PyTuple,
+    PyWeakrefMethods, PyWeakrefReference,
 };
 
 /// How many words `analyze_many` and `lemmatize` read and analyze at a time without the GIL: the
@@ -33,6 +34,14 @@ static PACKAGE: PyOnceLock<Py<Analyzer>> = PyOnceLock::new();
 /// Analyzers of dictionary files that unpickled analyses take, by path; a weak reference lets an
 /// analyzer go with its analyses
 static FILES: Mutex<BTreeMap<PathBuf, Py<PyWeakrefReference>>> = Mutex::new(BTreeMap::new());
+/// Analyzers with own words that pickle saved or restored: the path of the dictionary, the words
+/// and a weak reference
+static OWN: Mutex<Vec<OwnAnalyzer>> = Mutex::new(Vec::new());
+/// Analyzers with own words that unpickling made, kept: a worker of a pool unpickles the analyzer
+/// of every task, and adding the words anew takes long
+static KEPT: Mutex<VecDeque<Py<Analyzer>>> = Mutex::new(VecDeque::new());
+/// How many analyzers with own words unpickling keeps
+const KEPT_ANALYZERS: usize = 2;
 
 create_exception!(
     enmorph,
@@ -450,52 +459,229 @@ fn _analysis(
     )
 }
 
-/// Arguments of `_analyses_analyzer`: the path of the dictionary file and the check
-type SavedState = (Option<OsString>, bool);
-
 /// The analyzer of analyses in pickle: kept once for all the analyses of a list, it restores the
-/// analyzer of the dictionary of the package or of the file at `path`
+/// analyzer of the dictionary of the package or of the file at `path` with its own words
 #[pyclass(frozen, module = "enmorph")]
 struct SavedAnalyzer {
     /// A string, as a path of `pathlib` of one system does not unpickle on another
     path: Option<OsString>,
     verify: bool,
+    /// The own words of the analyzer as pickle keeps them, one object for all its analyses
+    words: Option<Py<PyString>>,
 }
 
 #[pymethods]
 impl SavedAnalyzer {
-    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, SavedState)> {
+    fn __reduce__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyTuple>)> {
         let restore = restorer(py, &RESTORE_ANALYSES_ANALYZER, "_analyses_analyzer")?;
-        Ok((restore, (self.path.clone(), self.verify)))
+        let (path, verify) = (self.path.clone(), self.verify);
+        let state = match &self.words {
+            Some(words) => (path, verify, words.clone_ref(py)).into_pyobject(py)?,
+            None => (path, verify).into_pyobject(py)?,
+        };
+        Ok((restore, state))
     }
 }
 
-/// Restores the analyzer of analyses from pickle: the analyzer of the file at `path` that the
-/// process has, otherwise a new one; the analyzer of the dictionary of the package without a path
-/// or if the file is gone or no longer loads
+/// Restores the analyzer of analyses from pickle: the analyzer of the file at `path` with the own
+/// words `words` that the process has, otherwise a new one; of the dictionary of the package
+/// without a path or if the file is gone or no longer loads
 #[pyfunction]
-#[pyo3(signature = (path=None, verify=false))]
+#[pyo3(signature = (path=None, verify=false, words=None))]
 fn _analyses_analyzer(
     py: Python<'_>,
     path: Option<PathBuf>,
     verify: bool,
+    words: Option<&str>,
 ) -> PyResult<Py<Analyzer>> {
-    let Some(path) = path else {
-        return package(py);
+    let words = words
+        .map(OwnWordList::from_text)
+        .transpose()?
+        .unwrap_or_default();
+    let restore = |path: Option<PathBuf>| match (path, words.is_empty()) {
+        (None, true) => package(py),
+        (Some(path), true) => shared(py, path, verify),
+        (path, false) => with_own_words(py, path, verify, words.clone()),
     };
-    match shared(py, path, verify) {
+    let Some(path) = path else {
+        return restore(None);
+    };
+    match restore(Some(path)) {
         Err(err)
             if err.is_instance_of::<PyOSError>(py) || err.is_instance_of::<PyValueError>(py) =>
         {
-            package(py)
+            restore(None)
         }
         result => result,
     }
 }
 
+/// An analyzer with own words that pickle saved or restored: the path of its dictionary and the
+/// words identify it
+struct OwnAnalyzer {
+    path: PathBuf,
+    words: Arc<OwnWordList>,
+    analyzer: Py<PyWeakrefReference>,
+}
+
+/// The analyzer with own words `words` of the dictionary of the package or of the file at `path`
+/// that the process has, otherwise a new one, kept for later unpickling
+fn with_own_words(
+    py: Python<'_>,
+    path: Option<PathBuf>,
+    verify: bool,
+    words: OwnWordList,
+) -> PyResult<Py<Analyzer>> {
+    let path = dictionary_path(py, path)?;
+    let found = (OWN.lock_py_attached(py))
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|own| own.path == path && *own.words == words)
+        .filter_map(|own| own.analyzer.bind(py).upgrade())
+        .filter_map(|analyzer| analyzer.cast_into::<Analyzer>().ok())
+        .find(|analyzer| !verify || analyzer.get().verified);
+    if let Some(analyzer) = found {
+        return Ok(analyzer.unbind());
+    }
+    // The analyzer is made without the lock: adding many words lets other threads run
+    let analyzer = Bound::new(py, Analyzer::create(py, Some(path), verify, words)?)?;
+    Analyzer::words_text(&analyzer)?;
+    let mut kept = KEPT
+        .lock_py_attached(py)
+        .unwrap_or_else(PoisonError::into_inner);
+    let dropped = (kept.len() == KEPT_ANALYZERS)
+        .then(|| kept.pop_front())
+        .flatten();
+    kept.push_back(analyzer.clone().unbind());
+    // An analyzer is let go after the lock: freeing it runs code of Python
+    drop(kept);
+    drop(dropped);
+    Ok(analyzer.unbind())
+}
+
+/// Own words, their samples and the parts of speech of the samples in the order given: the fields
+/// one after another in one string and their ends, NO_POS in the end of a part of speech not given
+#[derive(Clone, Default, PartialEq, Eq)]
+struct OwnWordList {
+    text: String,
+    ends: Vec<u32>,
+}
+
+/// The bit of the end of a part of speech that is not given
+const NO_POS: u32 = 1 << 31;
+
+impl OwnWordList {
+    fn push(&mut self, word: &str, sample: &str, pos: Option<&str>) -> PyResult<()> {
+        // The parts of speech without spaces around them, as the dictionary reads them
+        let pos = pos.map(|pos| match pos.split(',').all(|part| part.trim() == part) {
+            true => Cow::Borrowed(pos),
+            false => Cow::Owned(pos.split(',').map(str::trim).collect::<Vec<_>>().join(",")),
+        });
+        for (field, given) in [
+            (word, true),
+            (sample, true),
+            (pos.as_deref().unwrap_or_default(), pos.is_some()),
+        ] {
+            self.text.push_str(field);
+            let end = (u32::try_from(self.text.len()).ok())
+                .filter(|&end| end < NO_POS)
+                .ok_or_else(|| PyValueError::new_err("the own words are too long"))?;
+            self.ends.push(if given { end } else { end | NO_POS });
+        }
+        Ok(())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    /// The words as pickle keeps them: a line of each, its word, sample and part of speech, if
+    /// given, separated by tabs. No field of the words of an analyzer has a tab or a line break:
+    /// the dictionary refuses such a word or sample, and a part of speech is trimmed
+    fn text(&self) -> String {
+        let mut text = String::with_capacity(self.text.len() + self.ends.len());
+        for (word, sample, pos) in self.iter() {
+            text.extend([word, "\t", sample]);
+            if let Some(pos) = pos {
+                text.extend(["\t", pos]);
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    /// The words of the text that `text` makes
+    fn from_text(text: &str) -> PyResult<Self> {
+        let mut own = OwnWordList {
+            text: String::with_capacity(text.len()),
+            ends: Vec::with_capacity(3 * text.matches('\n').count()),
+        };
+        for line in text.split_terminator('\n') {
+            let mut fields = line.splitn(3, '\t');
+            let (Some(word), Some(sample)) = (fields.next(), fields.next()) else {
+                return Err(PyValueError::new_err(
+                    "the own words of the pickle are damaged",
+                ));
+            };
+            own.push(word, sample, fields.next())?;
+        }
+        Ok(own)
+    }
+
+    /// Own words: the word, the sample and the part of speech of each
+    fn iter(&self) -> impl Iterator<Item = (&str, &str, Option<&str>)> {
+        let field = |start: u32, end: u32| self.text.get(start as usize..(end & !NO_POS) as usize);
+        (self.ends.as_chunks::<3>().0.iter())
+            .enumerate()
+            .map(move |(at, ends)| {
+                let start = if at == 0 {
+                    0
+                } else {
+                    self.ends[3 * at - 1] & !NO_POS
+                };
+                let (word, sample) = (ends[0], ends[1]);
+                (
+                    field(start, word).unwrap_or_default(),
+                    field(word, sample).unwrap_or_default(),
+                    (ends[2] & NO_POS == 0).then(|| field(sample, ends[2]).unwrap_or_default()),
+                )
+            })
+    }
+}
+
+/// Own words of a mapping "word - sample or (sample, part of speech)"; the pair is a tuple or a list,
+/// as JSON gives it
+fn own_words(words: Option<&Bound<'_, PyAny>>) -> PyResult<OwnWordList> {
+    let Some(words) = words.filter(|words| !words.is_none()) else {
+        return Ok(OwnWordList::default());
+    };
+    let wrong = || PyTypeError::new_err("words must map strings to strings or pairs of strings");
+    let items = words
+        .call_method0(intern!(words.py(), "items"))
+        .map_err(|_| wrong())?;
+    let mut own = OwnWordList::default();
+    for item in items.try_iter()? {
+        let (word, sample): (Bound<'_, PyAny>, Bound<'_, PyAny>) = item?.extract()?;
+        let word: String = word.extract().map_err(|_| wrong())?;
+        let (sample, pos) = match sample.extract::<String>() {
+            Ok(sample) => (sample, None),
+            Err(_) => {
+                let pair: Vec<String> = sample.extract().map_err(|_| wrong())?;
+                let [sample, pos] = <[String; 2]>::try_from(pair).map_err(|_| wrong())?;
+                (sample, Some(pos))
+            }
+        };
+        own.push(&word, &sample, pos.as_deref())?;
+    }
+    Ok(own)
+}
+
 /// The analyzer of the dictionary of the package, shared in the process
 fn package(py: Python<'_>) -> PyResult<Py<Analyzer>> {
-    let analyzer = PACKAGE.get_or_try_init(py, || Py::new(py, Analyzer::new(py, None, false)?))?;
+    let analyzer = PACKAGE.get_or_try_init(py, || Py::new(py, Analyzer::load(py, None, false)?))?;
     Ok(analyzer.clone_ref(py))
 }
 
@@ -511,7 +697,7 @@ fn shared(py: Python<'_>, path: PathBuf, verify: bool) -> PyResult<Py<Analyzer>>
         return Ok(analyzer.unbind());
     }
     // The dictionary is loaded without the lock: the loading lets other threads run
-    let analyzer = Bound::new(py, Analyzer::new(py, Some(path.clone()), verify)?)?;
+    let analyzer = Bound::new(py, Analyzer::load(py, Some(path.clone()), verify)?)?;
     let reference = PyWeakrefReference::new(&analyzer)?.unbind();
     let mut files = FILES
         .lock_py_attached(py)
@@ -519,6 +705,15 @@ fn shared(py: Python<'_>, path: PathBuf, verify: bool) -> PyResult<Py<Analyzer>>
     files.retain(|_, known| known.bind(py).upgrade().is_some());
     files.insert(path, reference);
     Ok(analyzer.unbind())
+}
+
+/// The absolute path to the dictionary file `path`, by default the dictionary of the package: pickle
+/// may restore the analyzer in another working directory
+fn dictionary_path(py: Python<'_>, path: Option<PathBuf>) -> PyResult<PathBuf> {
+    match path {
+        Some(path) => Ok(std::path::absolute(&path).unwrap_or(path)),
+        None => default_path(py),
+    }
 }
 
 /// Morphological analyzer of English
@@ -537,13 +732,22 @@ fn shared(py: Python<'_>, path: PathBuf, verify: bool) -> PyResult<Py<Analyzer>>
 ///         package
 ///     verify (bool): Check the whole dictionary, for a file of a source that is not trusted: a
 ///         deliberately crafted file with a right checksum may otherwise make the analysis fail
+///     words (Mapping[str, str | Sequence[str]] | None): Own words and their samples: a word
+///         takes the forms of the lexemes of a word of the dictionary in the same form, usually the
+///         lemma, with the part of speech in a pair, a tuple or a list if the sample has lexemes of
+///         several (`{"doomspend": ("spend", "VERB")}` gives `doomspent`; several parts of speech
+///         are separated by commas: `"ADJ,NOUN"`). A sample may be an own word given earlier. Own
+///         words are analyzed and inflected as words of the dictionary; pickle keeps them
 ///
 /// Raises:
 ///     FileNotFoundError: If there is no dictionary file
 ///     OSError: If the dictionary file cannot be read or is not a file
-///     ValueError: If the file is no dictionary of enMorph or is damaged, or the path has a NUL
-///         character
-///     TypeError: If the path is neither a string nor os.PathLike, or verify is not a bool
+///     ValueError: If the file is no dictionary of enMorph or is damaged, the path has a NUL
+///         character, or an own word does not inflect as its sample: the sample is not in the
+///         dictionary, has lexemes of several parts of speech and none is given, has no lexemes of
+///         a given part of speech or another ending, or the word has a space
+///     TypeError: If the path is neither a string nor os.PathLike, verify is not a bool, or words
+///         is no mapping of strings to strings or pairs of strings
 ///
 /// Example:
 ///     >>> from enmorph import Analyzer
@@ -562,6 +766,10 @@ struct Analyzer {
     features: BTreeMap<String, BTreeSet<String>>,
     path: PathBuf,
     verified: bool,
+    /// Own words of the dictionary
+    words: Arc<OwnWordList>,
+    /// The own words in pickle, made once
+    words_text: PyOnceLock<Py<PyString>>,
     /// The analyzer of its analyses in pickle, made once: one object for all analyses of a list
     saved_for_analyses: PyOnceLock<Py<SavedAnalyzer>>,
 }
@@ -569,63 +777,15 @@ struct Analyzer {
 #[pymethods]
 impl Analyzer {
     #[new]
-    #[pyo3(signature = (path=None, *, verify=false))]
-    fn new(py: Python<'_>, path: Option<PathBuf>, verify: bool) -> PyResult<Self> {
-        let path = match path {
-            Some(path) => std::path::absolute(&path).unwrap_or(path),
-            None => default_path(py)?,
-        };
-        if path.as_os_str().as_encoded_bytes().contains(&0) {
-            return Err(PyValueError::new_err(
-                "The path to the dictionary has a NUL character",
-            ));
-        }
-        // Opening a pipe or a device would wait for its writer
-        if std::fs::metadata(&path).is_ok_and(|meta| !meta.is_file() && !meta.is_dir()) {
-            return Err(PyOSError::new_err((
-                EINVAL,
-                "The path to the dictionary is not a file",
-                path.display().to_string(),
-            )));
-        }
-        let dictionary = py
-            .detach(|| {
-                let dictionary = enmorph::Dictionary::open(&path)?;
-                if verify {
-                    dictionary.verify()?;
-                }
-                Ok(dictionary)
-            })
-            .map_err(|err| load_error(&path, err))?;
-        let tags: Vec<&'static Tag> = dictionary
-            .ud_tags()
-            .map(|tag| {
-                interned(Tag {
-                    pos: tag.pos().to_owned(),
-                    feats: tag.feats_string(),
-                })
-            })
-            .collect();
-        let tag_numbers = (tags.iter().enumerate())
-            .filter_map(|(ud, &tag)| Some((tag, u16::try_from(ud).ok()?)))
-            .collect();
-        let mut features: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for tag in dictionary.ud_tags() {
-            for (name, value) in tag.feats() {
-                let values = features.entry(name.to_owned()).or_default();
-                values.insert(value.to_owned());
-                values.extend(value.split(',').map(str::to_owned));
-            }
-        }
-        Ok(Analyzer {
-            dictionary,
-            tags,
-            tag_numbers,
-            features,
-            path,
-            verified: verify,
-            saved_for_analyses: PyOnceLock::new(),
-        })
+    #[pyo3(signature = (path=None, *, verify=false, words=None))]
+    fn new(
+        py: Python<'_>,
+        path: Option<PathBuf>,
+        verify: bool,
+        words: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let words = own_words(words)?;
+        Analyzer::create(py, path, verify, words)
     }
 
     /// Path to the dictionary file
@@ -932,21 +1092,150 @@ impl Analyzer {
         ))
     }
 
-    /// Pickle keeps the path and the check: the dictionary is loaded again from the file
-    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, (PathBuf, bool))> {
+    /// Pickle keeps the path, the check and the own words: the dictionary is loaded again from the
+    /// file
+    fn __reduce__<'py>(
+        slf: &Bound<'py, Self>,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyTuple>)> {
+        let py = slf.py();
         let restore = restorer(py, &RESTORE_ANALYZER, "_analyzer")?;
-        Ok((restore, (self.path.clone(), self.verified)))
+        let this = slf.get();
+        let (path, verified) = (this.path.clone(), this.verified);
+        let state = match this.words.is_empty() {
+            true => (path, verified).into_pyobject(py)?,
+            false => (path, verified, Analyzer::words_text(slf)?).into_pyobject(py)?,
+        };
+        Ok((restore, state))
     }
 }
 
-/// Restores an analyzer from pickle
+/// Restores an analyzer from pickle; an analyzer with own words that the process has is taken
 #[pyfunction]
-#[pyo3(signature = (path, verify=false))]
-fn _analyzer(py: Python<'_>, path: PathBuf, verify: bool) -> PyResult<Analyzer> {
-    Analyzer::new(py, Some(path), verify)
+#[pyo3(signature = (path, verify=false, words=None))]
+fn _analyzer(
+    py: Python<'_>,
+    path: PathBuf,
+    verify: bool,
+    words: Option<&str>,
+) -> PyResult<Py<Analyzer>> {
+    let words = words
+        .map(OwnWordList::from_text)
+        .transpose()?
+        .unwrap_or_default();
+    match words.is_empty() {
+        true => Py::new(py, Analyzer::load(py, Some(path), verify)?),
+        false => with_own_words(py, Some(path), verify, words),
+    }
 }
 
 impl Analyzer {
+    /// An analyzer of the dictionary of the package or of the file at `path` with own words `words`
+    fn create(
+        py: Python<'_>,
+        path: Option<PathBuf>,
+        verify: bool,
+        words: OwnWordList,
+    ) -> PyResult<Self> {
+        let mut analyzer = Analyzer::load(py, path, verify)?;
+        if words.is_empty() {
+            return Ok(analyzer);
+        }
+        let samples = words.iter().map(|(word, sample, pos)| {
+            let sample = match pos {
+                Some(pos) => enmorph::Sample::from((sample, pos)),
+                None => enmorph::Sample::from(sample),
+            };
+            (word, sample)
+        });
+        // Many words take a while: other threads run meanwhile
+        let dictionary = analyzer.dictionary.clone();
+        analyzer.dictionary = (py.detach(|| dictionary.with_words(samples)))
+            .map_err(|err| PyValueError::new_err(err.to_string()))?;
+        analyzer.words = Arc::new(words);
+        Ok(analyzer)
+    }
+
+    /// An analyzer of the dictionary of the package or of the file at `path`, loaded anew
+    fn load(py: Python<'_>, path: Option<PathBuf>, verify: bool) -> PyResult<Self> {
+        let path = dictionary_path(py, path)?;
+        if path.as_os_str().as_encoded_bytes().contains(&0) {
+            return Err(PyValueError::new_err(
+                "The path to the dictionary has a NUL character",
+            ));
+        }
+        // Opening a pipe or a device would wait for its writer
+        if std::fs::metadata(&path).is_ok_and(|meta| !meta.is_file() && !meta.is_dir()) {
+            return Err(PyOSError::new_err((
+                EINVAL,
+                "The path to the dictionary is not a file",
+                path.display().to_string(),
+            )));
+        }
+        let dictionary = py
+            .detach(|| {
+                let dictionary = enmorph::Dictionary::open(&path)?;
+                if verify {
+                    dictionary.verify()?;
+                }
+                Ok(dictionary)
+            })
+            .map_err(|err| load_error(&path, err))?;
+        let tags: Vec<&'static Tag> = dictionary
+            .ud_tags()
+            .map(|tag| {
+                interned(Tag {
+                    pos: tag.pos().to_owned(),
+                    feats: tag.feats_string(),
+                })
+            })
+            .collect();
+        let tag_numbers = (tags.iter().enumerate())
+            .filter_map(|(ud, &tag)| Some((tag, u16::try_from(ud).ok()?)))
+            .collect();
+        let mut features: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for tag in dictionary.ud_tags() {
+            for (name, value) in tag.feats() {
+                let values = features.entry(name.to_owned()).or_default();
+                values.insert(value.to_owned());
+                values.extend(value.split(',').map(str::to_owned));
+            }
+        }
+        Ok(Analyzer {
+            dictionary,
+            tags,
+            tag_numbers,
+            features,
+            path,
+            verified: verify,
+            words: Arc::default(),
+            words_text: PyOnceLock::new(),
+            saved_for_analyses: PyOnceLock::new(),
+        })
+    }
+
+    /// The own words in pickle, made once: the analyzer becomes the one that unpickling of its
+    /// words takes in this process
+    fn words_text(analyzer: &Bound<'_, Analyzer>) -> PyResult<Py<PyString>> {
+        let (py, this) = (analyzer.py(), analyzer.get());
+        let text = this.words_text.get_or_try_init(py, || -> PyResult<_> {
+            // Python objects are made before the lock: the lock is taken detached from the
+            // interpreter
+            let text = PyString::new(py, &this.words.text()).unbind();
+            let reference = PyWeakrefReference::new(analyzer)?.unbind();
+            let mut own = OWN
+                .lock_py_attached(py)
+                .unwrap_or_else(PoisonError::into_inner);
+            own.retain(|known| known.analyzer.bind(py).upgrade().is_some());
+            own.push(OwnAnalyzer {
+                path: this.path.clone(),
+                words: Arc::clone(&this.words),
+                analyzer: reference,
+            });
+            Ok(text)
+        })?;
+        Ok(text.clone_ref(py))
+    }
+
     /// The handle of the analyzer for the analyses of this thread: one per analyzer and thread
     /// while its analyses live
     fn handle(slf: &Bound<'_, Self>) -> Arc<Handle> {
@@ -989,11 +1278,16 @@ impl Analyzer {
         let (py, this) = (analyzer.py(), analyzer.get());
         let saved = this.saved_for_analyses.get_or_try_init(py, || {
             let path = (this.path != default_path(py)?).then(|| this.path.clone().into_os_string());
+            let words = match this.words.is_empty() {
+                true => None,
+                false => Some(Analyzer::words_text(analyzer)?),
+            };
             Py::new(
                 py,
                 SavedAnalyzer {
                     verify: path.is_some() && this.verified,
                     path,
+                    words,
                 },
             )
         })?;
