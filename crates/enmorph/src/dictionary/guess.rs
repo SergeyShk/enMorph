@@ -239,18 +239,23 @@ impl Dictionary {
             .collect();
         let top = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         // Forms of one table with one suffix are one lexeme with one stem. The model chooses the
-        // lexeme, and its equal forms (`verde` masculine or feminine) it tells apart at random: in
-        // training all of them are right. The weight of a lexeme goes to its forms by their numbers
-        // of word forms, as without the model
+        // lexeme, and its forms of one spelling (`walked` of seven tags) it tells apart at random:
+        // in training all of them are right. The weight of a lexeme goes to its forms by their
+        // numbers of word forms and how often texts have their tags, as without the model
         let lexeme = |at: usize| (found[at].0.entry.table, found[at].1.form_suffix);
+        let tag_weights = self.tag_weights();
+        let share = |at: usize| {
+            let tag = tag_weights.get(usize::from(found[at].1.ud)).copied();
+            f64::from(found[at].0.count) * f64::from(tag.unwrap_or(1))
+        };
         let mut order: Vec<usize> = (0..found.len()).collect();
         order.sort_by_key(|&at| lexeme(at));
         let mut weights = vec![0.0; found.len()];
         for group in order.chunk_by(|&a, &b| lexeme(a) == lexeme(b)) {
             let mass: f64 = group.iter().map(|&at| (scores[at] - top).exp()).sum();
-            let count: f64 = group.iter().map(|&at| f64::from(found[at].0.count)).sum();
+            let shares: f64 = group.iter().map(|&at| share(at)).sum();
             for &at in group {
-                weights[at] = mass * f64::from(found[at].0.count) / count;
+                weights[at] = mass * share(at) / shares;
             }
         }
         // Equal weights keep the order of the lists

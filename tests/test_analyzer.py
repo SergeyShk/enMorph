@@ -727,6 +727,8 @@ def test_unknown_words_are_guessed(morph):
     assert {form.source for form in first.forms()} == {"guess"}
     assert morph.analyze("blorfs")[0].inflect(Number="Sing") == "blorf"
     assert morph.lemmatize(["glorpiest", "qzxw"]) == ["glorpy", "qzxw"]
+    # A verb with many forms of one spelling outweighs a noun of one form
+    assert morph.lemmatize(["zearned", "blorfing"]) == ["zearn", "blorf"]
     assert not morph.is_known("blorfed")
     # A capital makes a name
     assert [analysis.source for analysis in morph.analyze("Blorfed")] == ["rule"]
