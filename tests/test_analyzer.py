@@ -747,6 +747,15 @@ def test_words_with_a_hyphen_are_guessed_by_their_last_part(morph):
     assert [form.word for form in related[0].forms()] == ["covid-related"]
     assert related[0].inflect(Degree="Pos") == "covid-related"
     assert morph.analyze("re-blorfed")[0].pos == "VERB"
+    # The present participle too
+    assert morph.analyze("money-saving")[0].pos == "ADJ"
+    # A guessed word takes the forms in use: no other spellings or old forms of its table
+    assert "dayz" in [form.word for form in morph.analyze("days")[0].forms()]
+    assert [form.word for form in morph.analyze("three-days")[0].forms()] == [
+        "three-day",
+        "three-days",
+    ]
+    assert "retacheth" not in [form.word for form in morph.analyze("retach")[0].forms()]
 
 
 def test_a_dictionary_without_the_paradigm_model_guesses_by_endings(morph, tmp_path):

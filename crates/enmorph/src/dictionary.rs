@@ -406,9 +406,9 @@ impl Dictionary {
         let Some(lexeme) = self.lexeme(entry, &analysis.word) else {
             return Vec::new();
         };
-        let own = self.is_own_analysis(analysis);
+        let taken = self.taken(analysis);
         (0..lexeme.cells.len())
-            .filter(|&form| self.takes_form(&lexeme, form, own))
+            .filter(|&form| self.takes_form(&lexeme, form, taken))
             .filter_map(|form| self.form(&lexeme, form, analysis.source))
             .collect()
     }
@@ -435,7 +435,7 @@ impl Dictionary {
             });
         };
         let lexeme = self.lexeme(entry, &analysis.word)?;
-        let own_word = self.is_own_analysis(analysis);
+        let taken = self.taken(analysis);
         let own_form = usize::from(entry.form);
         let own = *lexeme.cells.get(own_form)?;
         let cell = |form: usize| lexeme.cells[form];
@@ -478,7 +478,7 @@ impl Dictionary {
                 .unwrap_or(form)
         };
         let candidates = (0..lexeme.cells.len())
-            .filter(|&form| self.takes_form(&lexeme, form, own_word))
+            .filter(|&form| self.takes_form(&lexeme, form, taken))
             .filter_map(|form| {
                 let tag = self.ud.get((cell(form) & UD_BITS) as u16)?;
                 if !fits(tag, feats) {

@@ -568,6 +568,36 @@ mod tests {
     }
 
     #[test]
+    fn a_guessed_word_takes_the_forms_in_use() {
+        let mut builder = Builder::new();
+        let past = "Mood=Ind|Tense=Past|VerbForm=Fin";
+        let forms = [
+            ("learn", "VerbForm=Inf"),
+            ("learned", past),
+            ("learnt", past),
+            ("lernt", past),
+        ];
+        for (form, feats) in forms {
+            builder.add_form("learn", "VERB", form, feats).unwrap();
+        }
+        builder
+            .mark_variant("learn", "VERB", "learnt", past)
+            .unwrap();
+        builder.mark_old("learn", "VERB", "lernt", past).unwrap();
+        let dictionary = Dictionary::from_bytes(&builder.build().unwrap()).unwrap();
+        let words = |word: &str| -> Vec<String> {
+            let analysis = &dictionary.analyze(word)[0];
+            let forms = dictionary.forms(analysis).into_iter();
+            forms.map(|form| form.word).collect()
+        };
+        // Neither another spelling of the same features nor an old form, but its own
+        assert_eq!(words("re-learned"), ["re-learn", "re-learned"]);
+        assert_eq!(words("re-learnt"), ["re-learn", "re-learned", "re-learnt"]);
+        // A word of the dictionary has all of them
+        assert_eq!(words("learned"), ["learn", "learned", "learnt", "lernt"]);
+    }
+
+    #[test]
     fn damaged_guesses_never_panic() {
         let mut builder = Builder::new();
         nouns(&mut builder, &["cat", "dog", "hat"]);

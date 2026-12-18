@@ -41,6 +41,29 @@ impl<'a> From<(&'a str, &'a str)> for Sample<'a> {
     }
 }
 
+/// Which forms of its table a lexeme takes
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Taken {
+    /// A word of the dictionary: all of them
+    All,
+    /// An own word: the forms of its lexeme
+    Own,
+    /// A guessed word, with the number of its form: the forms in use
+    Guess(usize),
+}
+
+/// Whether a word that takes the table of other words takes its form `form`: no lemma only or
+/// old form, and a variant only if it is the form `kept` or no main form has its features
+/// (`learnt` is a spelling of `learned`, `octopi` the only one of its features)
+fn in_use(cells: &[u32], form: usize, kept: usize) -> bool {
+    let cell = cells[form];
+    let main = |other: &u32| {
+        other & (LEMMA_ONLY | VARIANT | OLD) == 0 && other & UD_BITS == cell & UD_BITS
+    };
+    cell & (LEMMA_ONLY | OLD) == 0
+        && (cell & VARIANT == 0 || form == kept || !cells.iter().any(main))
+}
+
 /// Own words: lexemes of their own stems with the forms of their samples, found by the keys of
 /// their forms. A form is the key of its stem with the key of the ending of its sample, so neither
 /// spellings nor keys of forms are kept but in the automaton of keys
@@ -504,18 +527,8 @@ impl Dictionary {
                 continue;
             }
             let cells = lexeme.cells;
-            let main = |form: usize| {
-                form != usize::from(entry.form)
-                    && (cells.iter()).any(|&main| {
-                        main & (LEMMA_ONLY | VARIANT | OLD) == 0
-                            && main & UD_BITS == cells[form] & UD_BITS
-                    })
-            };
             let forms: Vec<(u16, u32)> = (0..cells.len())
-                .filter(|&form| {
-                    let cell = cells[form];
-                    cell & (LEMMA_ONLY | OLD) == 0 && (cell & VARIANT == 0 || !main(form))
-                })
+                .filter(|&form| in_use(cells, form, usize::from(entry.form)))
                 .filter_map(|form| Some((form as u16, *lexeme.paradigm.get(form)?)))
                 .filter(|&(_, suffix)| self.suffixes.get(suffix as usize).is_some())
                 .collect();
@@ -588,14 +601,17 @@ impl Dictionary {
     }
 
     /// Whether a form of a table is a form of its lexeme for `forms` and `inflect`: no lemma only;
-    /// of the lexeme of an own word (`own`), a variant only if the dictionary or the own words
-    /// have it, as an own word takes no spellings of its sample
-    pub(super) fn takes_form(&self, lexeme: &Lexeme<'_>, form: usize, own: bool) -> bool {
+    /// of the lexeme of an own word, a variant only if the dictionary or the own words have it, as
+    /// an own word takes no spellings of its sample; of a guessed word, its forms in use
+    pub(super) fn takes_form(&self, lexeme: &Lexeme<'_>, form: usize, taken: Taken) -> bool {
         let cell = lexeme.cells[form];
-        if cell & LEMMA_ONLY != 0 {
-            return false;
-        }
-        if !own || cell & VARIANT == 0 {
+        let own = match taken {
+            _ if cell & LEMMA_ONLY != 0 => return false,
+            Taken::All => return true,
+            Taken::Guess(kept) => return form == kept || in_use(lexeme.cells, form, kept),
+            Taken::Own => cell & VARIANT != 0,
+        };
+        if !own {
             return true;
         }
         let entry = Entry {
@@ -607,9 +623,18 @@ impl Dictionary {
         })
     }
 
+    /// Which forms of its table the lexeme of an analysis takes
+    pub(super) fn taken(&self, analysis: &Analysis) -> Taken {
+        match (analysis.source, analysis.entry) {
+            (super::Source::Guess, Some(entry)) => Taken::Guess(usize::from(entry.form)),
+            _ if self.is_own_analysis(analysis) => Taken::Own,
+            _ => Taken::All,
+        }
+    }
+
     /// Whether an analysis of the dictionary is of an own word: its form is no record of the
     /// automaton but one of the own words
-    pub(super) fn is_own_analysis(&self, analysis: &Analysis) -> bool {
+    fn is_own_analysis(&self, analysis: &Analysis) -> bool {
         if self.own_words.is_empty() || analysis.source != super::Source::Dictionary {
             return false;
         }

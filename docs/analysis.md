@@ -67,10 +67,10 @@ The case of the word changes the order: the analyses of a word with a capital or
 
 A lowercase word that neither the dictionary nor the rules know gets guessed analyses, with `source` equal to `"guess"`:
 
-- a word with a hyphen is analyzed by its last part of an open class or a numeral: `post-lockdowns` is a form of `post-lockdown`; a word whose last part is a past participle is first of all an adjective, then a form of a verb: `covid-related` is the adjective `covid-related` and the participle of `covid-relate`, but after `co`, `de` and `re` it stays a verb (`re-zoomed`);
+- a word with a hyphen is analyzed by its last part of an open class or a numeral: `post-lockdowns` is a form of `post-lockdown`; a word whose last part is a participle is first of all an adjective, then a form of a verb: `covid-related` is the adjective `covid-related` and the participle of `covid-relate`, `money-saving` is an adjective too, but after `co`, `de` and `re` it stays a verb (`re-zoomed`);
 - any other word is analyzed by the forms and inflection of the dictionary words with the same endings, which a model that reads the letters of the word chooses among: it learned from the words of the dictionary how a word of every part of speech and inflection ends, and prefers the features that the unknown words of the treebank have more often: `glorpiest` is the superlative of `glorpy`, `blorfed` the past of `blorf`.
 
-A guessed word has its forms, guessed too: `forms()` and `inflect()` work as for a word of the dictionary. `is_known` stays false for it. A word that no ending of the dictionary fits, such as `qzxw`, has no analyses, and a word with a capital or in capitals is a name of the rules ([order](#order)).
+A guessed word has its forms, guessed too: `forms()` and `inflect()` work as for a word of the dictionary, with the forms in use of the table it was guessed by, without archaic or nonstandard forms and other spellings of the same features. `is_known` stays false for it. A word that no ending of the dictionary fits, such as `qzxw`, has no analyses, and a word with a capital or in capitals is a name of the rules ([order](#order)).
 
 === "Code"
 
