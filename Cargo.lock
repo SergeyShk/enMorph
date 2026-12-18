@@ -32,6 +32,7 @@ dependencies = [
  "enmorph-dict-en",
  "fst",
  "memmap2",
+ "once_cell",
 ]
 
 [[package]]

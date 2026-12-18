@@ -14,6 +14,17 @@ use crate::format::{
 };
 use crate::rules::Rules;
 use crate::ud::{UdTag, UdTags};
+use once::BuildOnce;
+
+mod guess;
+mod once;
+mod paradigm;
+mod weights;
+
+#[cfg(any(test, feature = "build"))]
+pub(crate) use paradigm::{Model as ParadigmModel, sources as paradigm_sources};
+
+pub use guess::GuessCandidate;
 
 /// Where an analysis comes from
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,14 +35,18 @@ pub enum Source {
     /// A rule gives the analysis by the shape of a token: a sign, a number, an abbreviation, a
     /// name
     Rule,
+    /// A lowercase word that is not in the dictionary, guessed: by its last part after a hyphen or
+    /// by the words of the dictionary with its ending
+    Guess,
 }
 
 impl Source {
-    /// Name of the source: `dictionary` or `rule`
+    /// Name of the source: `dictionary`, `rule` or `guess`
     pub fn as_str(self) -> &'static str {
         match self {
             Source::Dictionary => "dictionary",
             Source::Rule => "rule",
+            Source::Guess => "guess",
         }
     }
 }
@@ -121,8 +136,12 @@ pub struct Dictionary {
     /// Start of every inflection table in `tables`
     table_offsets: Vec<u32>,
     words: Map<Slice>,
+    /// Automaton of the endings that guess unknown words
+    guesses: Map<Slice>,
     /// The rules with the UD tags of their analyses
     rules: Rules,
+    /// The paradigm model, read on the first guess and shared by the copies
+    paradigms: Arc<BuildOnce<Result<paradigm::Paradigms, String>>>,
 }
 
 impl std::fmt::Debug for Dictionary {
@@ -200,14 +219,25 @@ impl Dictionary {
             alphabet: Alphabet::new(text(&layout.alphabet)?)?,
             suffixes: Strings::read(bytes(&layout.suffixes))?,
             words: automaton(&storage, &layout.words)?,
+            guesses: automaton(&storage, &layout.guesses)?,
             table_offsets: Vec::new(),
             rules: Rules::default(),
+            paradigms: Arc::default(),
             layout,
             storage: Arc::clone(&storage),
         };
         dictionary.check_paradigms()?;
         dictionary.table_offsets = dictionary.check_tables()?;
-        dictionary.check_records()?;
+        let table_forms = dictionary.table_forms();
+        dictionary.check_records(&table_forms)?;
+        dictionary.check_guesses(&table_forms)?;
+        if dictionary.tag_weights().len() != dictionary.ud.len()
+            || dictionary.tag_weights().contains(&0)
+        {
+            return Err(Error::Format(
+                "the weights of the UD tags do not match the tags".into(),
+            ));
+        }
         dictionary.rules = Rules::new(&mut dictionary.ud)
             .ok_or_else(|| Error::Format("no room for the UD tags of the rules".into()))?;
         Ok(dictionary)
@@ -228,13 +258,14 @@ impl Dictionary {
     ///
     /// [`Error::Format`] if the automaton is damaged
     pub fn verify(&self) -> Result<(), Error> {
-        let walked =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| walk(self.words.as_fst())));
-        if !matches!(walked, Ok(true)) {
-            return Err(Error::Format(
-                "the automaton of word forms is damaged".into(),
-            ));
+        for (name, map) in [("word forms", &self.words), ("endings", &self.guesses)] {
+            let walked =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| walk(map.as_fst())));
+            if !matches!(walked, Ok(true)) {
+                return Err(Error::Format(format!("the automaton of {name} is damaged")));
+            }
         }
+        self.paradigm_model()?;
         Ok(())
     }
 
@@ -269,11 +300,16 @@ impl Dictionary {
     /// (`don’t`). Rules analyze a token by its shape: signs, numbers, ordinals and decades in
     /// digits, Roman numerals, abbreviations, addresses, a word with a capital or in capitals that
     /// the dictionary does not have (`Qzxw`); they weigh the analyses of a word with a capital by
-    /// the case of their lemmas (`May` is the month first) and add a name to them. A token that
-    /// none of them fits has no analyses (`qzxw`)
+    /// the case of their lemmas (`May` is the month first) and add a name to them. A lowercase word
+    /// that none of them fits is guessed: by its last part after a hyphen or by the dictionary
+    /// words with its ending; a token that is none of these has no analyses (`qzxw`)
     pub fn analyze(&self, word: &str) -> Vec<Analysis> {
         let word = normalized(word);
-        self.rules.analyze(&word, self.found(&word), &self.ud)
+        let analyses = self.rules.analyze(&word, self.found(&word), &self.ud);
+        if analyses.is_empty() {
+            return self.guess(&word);
+        }
+        analyses
     }
 
     /// Analyses of a normalized word form in the dictionary
@@ -360,7 +396,7 @@ impl Dictionary {
         };
         (0..lexeme.cells.len())
             .filter(|&form| lexeme.cells[form] & LEMMA_ONLY == 0)
-            .filter_map(|form| self.form(&lexeme, form))
+            .filter_map(|form| self.form(&lexeme, form, analysis.source))
             .collect()
     }
 
@@ -502,7 +538,7 @@ impl Dictionary {
         if cell(best) & OLD != 0 && own & OLD == 0 {
             return None;
         }
-        self.form(&lexeme, best)
+        self.form(&lexeme, best, analysis.source)
     }
 
     /// Lexeme of the word form `word`, the form `entry` of a table
@@ -522,14 +558,17 @@ impl Dictionary {
         })
     }
 
-    /// Analysis of a form of a lexeme
-    fn form(&self, lexeme: &Lexeme, form: usize) -> Option<Analysis> {
+    /// Analysis of a form of a lexeme; the forms of a guessed word are guessed too
+    fn form(&self, lexeme: &Lexeme, form: usize, source: Source) -> Option<Analysis> {
         Some(Analysis {
             word: lexeme.spell(&self.suffixes, form)?,
             lemma: lexeme.lemma(&self.suffixes)?,
             ud: lexeme.ud(form)?,
             prob: 1.0,
-            source: Source::Dictionary,
+            source: match source {
+                Source::Guess => Source::Guess,
+                _ => Source::Dictionary,
+            },
             entry: Some(Entry {
                 table: lexeme.table,
                 form: u16::try_from(form).ok()?,
@@ -624,20 +663,23 @@ impl Dictionary {
         Ok(starts)
     }
 
-    /// Lists of analyses exactly cover their section, are not longer than `MAX_LIST`, their tables
-    /// and forms exist and are word forms, not only lemmas, and their probabilities are no more
-    /// than one
-    fn check_records(&self) -> Result<(), Error> {
+    /// The flags and UD tags of the forms of every table: tables and paradigms are checked already
+    fn table_forms(&self) -> Vec<&[u32]> {
         let (tables, offsets) = (self.tables(), self.paradigm_offsets());
-        // The flags and UD tags of the forms of every table: tables and paradigms are checked already
-        let table_forms: Vec<&[u32]> = (self.table_offsets.iter())
+        (self.table_offsets.iter())
             .map(|&start| {
                 let start = start as usize;
                 let paradigm = tables[start] as usize;
                 let count = (offsets[paradigm + 1] - offsets[paradigm]) as usize;
                 &tables[start + 1..start + 1 + count]
             })
-            .collect();
+            .collect()
+    }
+
+    /// Lists of analyses exactly cover their section, are not longer than `MAX_LIST`, their tables
+    /// and forms exist and are word forms, not only lemmas, and their probabilities are no more
+    /// than one
+    fn check_records(&self, table_forms: &[&[u32]]) -> Result<(), Error> {
         let lists = self.records();
         let invalid = |msg: &str| Err(Error::Format(msg.into()));
         let mut start = 0;
@@ -675,6 +717,75 @@ impl Dictionary {
         }
         Ok(())
     }
+
+    /// Lists of guesses exactly cover their section, are not empty nor longer than `MAX_LIST`, and
+    /// their forms exist, are word forms and have word forms with the ending
+    fn check_guesses(&self, table_forms: &[&[u32]]) -> Result<(), Error> {
+        let invalid = |msg: &str| Err(Error::Format(msg.into()));
+        let lists = self.guess_records();
+        let mut start = 0;
+        while start < lists.len() {
+            let Some(list) = guess_list(lists, start as u64) else {
+                return invalid("a list of guesses is truncated");
+            };
+            let fits = |&[record, count]: &[u32; 2]| {
+                count > 0
+                    && (table_forms.get((record >> 16) as usize))
+                        .and_then(|cells| cells.get((record & 0xFFFF) as usize))
+                        .is_some_and(|&cell| cell & LEMMA_ONLY == 0)
+            };
+            if list.is_empty() || list.len() > MAX_LIST || !list.iter().all(fits) {
+                return invalid("a wrong list of guesses");
+            }
+            start += 1 + 2 * list.len();
+        }
+        Ok(())
+    }
+
+    fn guess_records(&self) -> &[u32] {
+        self.numbers(&self.layout.guess_records)
+    }
+
+    /// How often texts have every UD tag, plus one, by the number of the tag
+    fn tag_weights(&self) -> &[u32] {
+        self.numbers(&self.layout.tag_weights)
+    }
+
+    /// The paradigm model of the dictionary, `None` without it: read once for the dictionary and
+    /// its copies
+    fn paradigm_model(&self) -> Result<Option<&paradigm::Paradigms>, Error> {
+        let bytes = &self.storage.bytes()[self.layout.paradigm_model.clone()];
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        let model = self.paradigms.get_or_build(|| {
+            paradigm::Model::parse(bytes)
+                .map(|model| paradigm::Paradigms::new(model, &self.ud, &self.suffixes))
+                .map_err(|err| match err {
+                    Error::Format(message) => message,
+                    err => err.to_string(),
+                })
+        });
+        model
+            .as_ref()
+            .map(Some)
+            .map_err(|message| Error::Format(message.clone()))
+    }
+
+    /// Whether the dictionary has a paradigm model for guessing unknown words
+    #[doc(hidden)]
+    pub fn has_paradigm_model(&self) -> bool {
+        !self.layout.paradigm_model.is_empty()
+    }
+}
+
+/// List of forms for guessing from the place `offset` of the section: `(table << 16) | form` and
+/// the number of word forms of each
+fn guess_list(lists: &[u32], offset: u64) -> Option<&[[u32; 2]]> {
+    let start = usize::try_from(offset).ok()?;
+    let count = *lists.get(start)? as usize;
+    let list = lists.get(start + 1..)?.get(..2 * count)?;
+    Some(list.as_chunks::<2>().0)
 }
 
 /// Forms of an inflection table with the stem of a word form
@@ -1304,7 +1415,7 @@ mod tests {
         }
         // A dictionary without the tags of the rules gets them on loading
         let empty = Dictionary::from_bytes(&Builder::new().build().unwrap()).unwrap();
-        assert_eq!(empty.ud_tags().len(), 23);
+        assert_eq!(empty.ud_tags().len(), 24);
         assert_eq!(empty.analyze("Qzxw")[0].lemma, "Qzxw");
     }
 

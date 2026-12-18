@@ -38,7 +38,7 @@ class Analysis:
 
     @property
     def source(self) -> str:
-        """Where the analysis comes from: "dictionary" or "rule\""""
+        """Where the analysis comes from: "dictionary", "rule" or "guess\""""
 
     def forms(self) -> list[Analysis]:
         """Forms of the lexeme"""

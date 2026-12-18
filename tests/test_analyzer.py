@@ -478,7 +478,7 @@ def test_analysis_repr(morph):
     assert "prob=1.23457e-07," in repr(tiny)
 
 
-@pytest.mark.parametrize("word", ["walks", "Qzxw"])
+@pytest.mark.parametrize("word", ["walks", "Qzxw", "blorfed", "covid-related"])
 def test_analysis_pickle_and_copy(morph, word):
     analysis = morph.analyze(word)[0]
     for clone in [
@@ -490,6 +490,7 @@ def test_analysis_pickle_and_copy(morph, word):
         assert clone.feats == analysis.feats
         assert clone.prob == analysis.prob
         assert clone.source == analysis.source
+        assert clone.forms() == analysis.forms()
 
 
 def test_analysis_cannot_be_made_with_an_unknown_source():
@@ -525,6 +526,7 @@ def test_dictionary_description(morph):
         "license",
         "ud_release",
         "treebanks",
+        "paradigms",
         "word_forms",
         "checksum",
     }
@@ -534,6 +536,12 @@ def test_dictionary_description(morph):
     assert info["ud_release"] == "r2.19"
     assert info["treebanks"] == {"UD_English-EWT": "CC BY-SA 4.0"}
     assert info["word_forms"] > 1_000_000 and 0 <= info["checksum"] < 2**32
+    # The paradigm model learned from this snapshot and the training part of EWT
+    paradigms = info["paradigms"]
+    assert (paradigms["snapshot"], paradigms["sha256"]) == (info["snapshot"], info["sha256"])
+    assert list(paradigms["treebanks"]) == ["en_ewt-ud-train.conllu"]
+    assert len(paradigms["treebanks"]["en_ewt-ud-train.conllu"]) == 64
+    assert 900_000 < paradigms["words"] < info["word_forms"]
     # A new dictionary every time
     info["source"] = "x"
     assert morph.dictionary_info["source"] == "Wiktionary"
@@ -553,8 +561,12 @@ def test_dictionary_description_of_another_builder(morph, tmp_path):
 
     meta = b'{"source": 1, "license": ["a"], "sha256": "x", "counts": {"release": 2, "treebanks": {"a": 1}}}'
     info = described(meta).dictionary_info
-    assert set(info) == {"sha256", "word_forms", "checksum"}
-    assert set(described(b"not json").dictionary_info) == {"word_forms", "checksum"}
+    # The dictionary has a paradigm model: its data are those of the description
+    assert set(info) == {"sha256", "paradigms", "word_forms", "checksum"}
+    assert info["paradigms"] == {}
+    assert set(described(b"not json").dictionary_info) == {"paradigms", "word_forms", "checksum"}
+    meta = b'{"paradigms": {"snapshot": 1, "sha256": "x", "treebanks": {"a": 1}, "words": true}}'
+    assert described(meta).dictionary_info["paradigms"] == {"sha256": "x"}
     assert described(b"[]").analyze("geese") == morph.analyze("geese")
 
 
@@ -700,6 +712,54 @@ def test_dictionary_covers_common_words(morph):
 
 def first(morph, word, pos):
     return next(a for a in morph.analyze(word) if a.pos == pos)
+
+
+def test_unknown_words_are_guessed(morph):
+    analyses = morph.analyze("blorfed")
+    assert {analysis.source for analysis in analyses} == {"guess"}
+    assert abs(sum(analysis.prob for analysis in analyses) - 1) < 1e-6
+    first = analyses[0]
+    assert (first.lemma, first.pos, first.feats["VerbForm"]) == ("blorf", "VERB", "Part")
+    assert first.inflect(VerbForm="Ger") == "blorfing"
+    assert {form.source for form in first.forms()} == {"guess"}
+    assert morph.analyze("blorfs")[0].inflect(Number="Sing") == "blorf"
+    assert morph.lemmatize(["glorpiest", "qzxw"]) == ["glorpy", "qzxw"]
+    assert not morph.is_known("blorfed")
+    # A capital makes a name
+    assert [analysis.source for analysis in morph.analyze("Blorfed")] == ["rule"]
+
+
+def test_words_with_a_hyphen_are_guessed_by_their_last_part(morph):
+    members = morph.analyze("ex-members")[0]
+    assert (members.lemma, members.pos, members.feats) == ("ex-member", "NOUN", {"Number": "Plur"})
+    assert members.inflect(Number="Sing") == "ex-member"
+    # A compound with a participle is an adjective first, with no other forms
+    related = morph.analyze("covid-related")
+    assert [(analysis.lemma, analysis.pos) for analysis in related[:2]] == [
+        ("covid-related", "ADJ"),
+        ("covid-relate", "VERB"),
+    ]
+    assert [form.word for form in related[0].forms()] == ["covid-related"]
+    assert related[0].inflect(Degree="Pos") == "covid-related"
+    assert morph.analyze("re-blorfed")[0].pos == "VERB"
+
+
+def test_a_dictionary_without_the_paradigm_model_guesses_by_endings(morph, tmp_path):
+    # The weights of the model are the last section of the file
+    data = morph.path.read_bytes()
+    at = 16
+    while (end := at + 8 + (int.from_bytes(data[at : at + 8], "little") + 7) // 8 * 8) < len(data):
+        at = end
+    body = data[16:at] + bytes(8)
+    path = tmp_path / "plain.dict"
+    path.write_bytes(data[:12] + zlib.crc32(body).to_bytes(4, "little") + body)
+    plain = Analyzer(path, verify=True)
+    assert "paradigms" not in plain.dictionary_info
+    assert [(analysis.lemma, analysis.pos) for analysis in plain.analyze("blorfs")] == [
+        ("blorf", "NOUN"),
+        ("blorf", "VERB"),
+    ]
+    assert plain.analyze("geese") == morph.analyze("geese")
 
 
 def test_forms_of_a_lexeme(morph):

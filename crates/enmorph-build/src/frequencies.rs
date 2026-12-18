@@ -215,6 +215,13 @@ impl Counts {
         Ok(counts)
     }
 
+    /// How many times the treebank has every part of speech with features
+    pub fn tags(&self) -> impl Iterator<Item = (&str, &str, u32)> {
+        self.tags
+            .iter()
+            .map(|((pos, feats), &count)| (pos.as_str(), feats.as_str(), count))
+    }
+
     /// Whether the treebank saw a form
     pub fn seen(&self, form: &str) -> bool {
         self.seen.contains(form)

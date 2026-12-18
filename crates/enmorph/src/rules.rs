@@ -44,10 +44,12 @@ enum Tag {
     ShortAdposition,
     /// `b/c`
     ShortConjunction,
+    /// A compound with a participle: `blue-eyed`
+    Adjective,
 }
 
 /// Parts of speech and features of the tags in the order of `Tag`, the features in CoNLL-U order
-const TAGS: [(&str, &[(&str, &str)]); 23] = [
+const TAGS: [(&str, &[(&str, &str)]); 24] = [
     ("PUNCT", &[]),
     ("SYM", &[]),
     ("SYM", &[("Number", "Sing")]),
@@ -84,6 +86,7 @@ const TAGS: [(&str, &[(&str, &str)]); 23] = [
     ("ADV", &[]),
     ("ADP", &[("Abbr", "Yes")]),
     ("SCONJ", &[("Abbr", "Yes")]),
+    ("ADJ", &[("Degree", "Pos")]),
 ];
 
 /// Signs that EWT train analyzes otherwise than their class of Unicode: the sign, the lemma, the
@@ -276,6 +279,11 @@ impl Rules {
             *number = tags.find_or_add(pos, feats)?;
         }
         Some(Rules(numbers))
+    }
+
+    /// The tag of an adjective of the positive degree
+    pub fn adjective(&self) -> u16 {
+        self.0[Tag::Adjective as usize]
     }
 
     /// Analyses of a token, the most probable first: `found` are those of the dictionary
@@ -862,6 +870,7 @@ mod tests {
                     Source::Rule => {
                         assert_eq!((analysis.word.as_str(), analysis.entry), (token, None));
                     }
+                    Source::Guess => unreachable!("rules guess nothing: {analysis:?}"),
                 }
                 let tag = tags.get(analysis.ud).unwrap();
                 let prob = (analysis.prob * 1e6).round() / 1e6;

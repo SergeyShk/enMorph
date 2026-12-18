@@ -14,7 +14,7 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::{MutexExt, PyOnceLock};
 use pyo3::types::{
-    PyByteArray, PyBytes, PyDict, PyFloat, PyIterator, PyList, PyString, PyWeakrefMethods,
+    PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyIterator, PyList, PyString, PyWeakrefMethods,
     PyWeakrefReference,
 };
 
@@ -140,8 +140,8 @@ type AnalysisState = (
 ///     prob (float): Share of the analysis among the analyses of the word, by the counts of
 ///         treebanks; for a word they did not see equal, unless they saw the word in another
 ///         spelling or the verbs of the form in other forms
-///     source (str): Where the analysis comes from: "dictionary", or "rule" for a rule by the shape
-///         of the token
+///     source (str): Where the analysis comes from: "dictionary", "rule" for a rule by the shape
+///         of the token, or "guess" for a guessed lowercase word that the dictionary does not have
 ///
 /// Example:
 ///     >>> from enmorph import Analyzer
@@ -191,7 +191,7 @@ impl Analysis {
     /// The form of the table of an unpickled analysis: the one of the same analysis in the
     /// dictionary of its analyzer
     fn find_entry(&self, ud: u16, source: enmorph::Source) -> Option<enmorph::Entry> {
-        if source != enmorph::Source::Dictionary {
+        if source == enmorph::Source::Rule {
             return None;
         }
         let dictionary = &self.handle.analyzer.get().dictionary;
@@ -205,9 +205,13 @@ impl Analysis {
 
 /// The source of an analysis by its name
 fn source(name: &str) -> Option<enmorph::Source> {
-    [enmorph::Source::Dictionary, enmorph::Source::Rule]
-        .into_iter()
-        .find(|source| source.as_str() == name)
+    [
+        enmorph::Source::Dictionary,
+        enmorph::Source::Rule,
+        enmorph::Source::Guess,
+    ]
+    .into_iter()
+    .find(|source| source.as_str() == name)
 }
 
 #[pymethods]
@@ -523,10 +527,10 @@ fn shared(py: Python<'_>, path: PathBuf, verify: bool) -> PyResult<Py<Analyzer>>
 ///     Finds the analyses of a word form, the most probable first. The dictionary finds a word in
 ///     any case and as written otherwise: "cafe" is not "café", while the typographic apostrophe
 ///     is "'". Punctuation, numbers, abbreviations, addresses and names that the dictionary does
-///     not have are analyzed by rules, and the case changes the order: "May" is first the month. A
-///     token that neither analyzes has no analyses. The dictionary is loaded once when the analyzer
-///     is created; an analyzer can be used from several threads, and pickle loads it again from
-///     the same file
+///     not have are analyzed by rules, and the case changes the order: "May" is first the month.
+///     Other lowercase words are guessed. The dictionary is loaded once when the analyzer is
+///     created; an analyzer can be used from several threads, and pickle loads it again from the
+///     same file
 ///
 /// Arguments:
 ///     path (str | os.PathLike | None): Path to a dictionary file; by default the dictionary of the
@@ -630,17 +634,45 @@ impl Analyzer {
         self.path.clone()
     }
 
+    /// The part of speech and the features of every UD tag of the dictionary and its rules: the
+    /// tags of the examples of `scripts/train_paradigms.py`
+    fn _ud_tags(&self) -> Vec<(&str, Vec<(&str, &str)>)> {
+        (self.dictionary.ud_tags())
+            .map(|tag| (tag.pos(), tag.feats().collect()))
+            .collect()
+    }
+
+    /// Examples of the training of the paradigm model of `scripts/train_paradigms.py`: the
+    /// candidates of guessing of a lowercase word of the dictionary as if the dictionary had not
+    /// the word - lemma, number of the UD tag, suffixes of the lemma and the form, length of the
+    /// ending, number of word forms, share in the list of the ending and whether it is right
+    #[allow(clippy::type_complexity)]
+    fn _guess_examples(
+        &self,
+        word: &str,
+    ) -> Vec<(String, u16, String, String, usize, u32, f32, bool)> {
+        (self.dictionary.guess_examples(word).into_iter())
+            .map(|c| {
+                let fields = (c.lemma, c.ud, c.lemma_suffix, c.form_suffix, c.length);
+                (
+                    fields.0, fields.1, fields.2, fields.3, fields.4, c.count, c.share, c.gold,
+                )
+            })
+            .collect()
+    }
+
     /// Description of the dictionary
     ///
     /// Description:
     ///     The source of the dictionary and its snapshot with its SHA-256, the license, the release
     ///     of Universal Dependencies and the treebanks of the counts of analyses with their
-    ///     licenses, as far as the dictionary describes them, and always the number of word forms
-    ///     and the checksum of the file
+    ///     licenses, as far as the dictionary describes them; for a dictionary with a paradigm
+    ///     model, the snapshot of the dictionary, the treebanks and the number of the words it
+    ///     learned from; and always the number of word forms and the checksum of the file
     ///
     /// Returns:
-    ///     dict: The keys source, snapshot, sha256, license, ud_release, treebanks, word_forms and
-    ///     checksum; every access returns a new dict
+    ///     dict: The keys source, snapshot, sha256, license, ud_release, treebanks, paradigms,
+    ///     word_forms and checksum; every access returns a new dict
     ///
     /// Example:
     ///     >>> from enmorph import Analyzer
@@ -682,6 +714,36 @@ impl Analyzer {
                 }
             }
         }
+        // The snapshot of the dictionary and the training parts of the treebanks the paradigm model
+        // learned from, and the number of its words
+        if self.dictionary.has_paradigm_model() {
+            let paradigms = PyDict::new(py);
+            if let Ok(meta) = &meta
+                && let Ok(meta) = meta.cast::<PyDict>()
+                && let Some(model) = meta.get_item("paradigms")?
+                && let Ok(model) = model.cast::<PyDict>()
+            {
+                for key in ["snapshot", "sha256"] {
+                    if let Some(value) = model.get_item(key)?
+                        && text(&value)
+                    {
+                        paradigms.set_item(key, value)?;
+                    }
+                }
+                if let Some(treebanks) = model.get_item("treebanks")?
+                    && let Ok(treebanks) = treebanks.cast::<PyDict>()
+                    && (treebanks.iter()).all(|(name, digest)| text(&name) && text(&digest))
+                {
+                    paradigms.set_item("treebanks", treebanks)?;
+                }
+                if let Some(words) = model.get_item("words")?
+                    && words.is_exact_instance_of::<PyInt>()
+                {
+                    paradigms.set_item("words", words)?;
+                }
+            }
+            info.set_item("paradigms", paradigms)?;
+        }
         info.set_item("word_forms", self.dictionary.len())?;
         info.set_item("checksum", self.dictionary.checksum())?;
         Ok(info)
@@ -689,12 +751,17 @@ impl Analyzer {
 
     /// Analyses of a word form
     ///
+    /// Description:
+    ///     A token that the dictionary does not have gets the analyses of the rules; a lowercase
+    ///     word that they do not fit is guessed: by its last part after a hyphen or by the
+    ///     dictionary words with its ending
+    ///
     /// Arguments:
     ///     word (str): The word form
     ///
     /// Returns:
-    ///     list[Analysis]: The analyses, the most probable first; empty for a token that neither
-    ///     the dictionary nor the rules analyze
+    ///     list[Analysis]: The analyses, the most probable first; empty for a token that nothing
+    ///     analyzes
     ///
     /// Raises:
     ///     TypeError: If the word is not a string
@@ -708,6 +775,8 @@ impl Analyzer {
     ///     [('May', 'PROPN'), ('may', 'AUX')]
     ///     >>> [(analysis.pos, analysis.source) for analysis in morph.analyze("Qzxw")]
     ///     [('PROPN', 'rule')]
+    ///     >>> [(analysis.lemma, analysis.source) for analysis in morph.analyze("glorpiest")]
+    ///     [('glorpy', 'guess')]
     ///     >>> morph.analyze("qzxw")
     ///     []
     fn analyze(slf: &Bound<'_, Self>, word: &Bound<'_, PyAny>) -> PyResult<Vec<Py<Analysis>>> {

@@ -33,6 +33,8 @@ mod ud;
 #[cfg(feature = "build")]
 #[cfg_attr(docsrs, doc(cfg(feature = "build")))]
 pub use builder::Builder;
+#[doc(hidden)]
+pub use dictionary::GuessCandidate;
 pub use dictionary::{Analysis, Dictionary, Entry, Source};
 pub use error::Error;
 pub use ud::UdTag;
