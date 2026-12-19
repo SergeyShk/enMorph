@@ -7,15 +7,19 @@ nav:
     - Home:
       - About: index.md
       - Installation: installation.md
+      - Comparison: comparison.md
+      - Exceptions: exceptions.md
       - Authors: authors.md
     - Analyzer: analyzer.md
     - Word analysis: analysis.md
+    - Models: models.md
     - Inflection: inflection.md
     - The enmorph command: cli.md
 
 theme:
   name: material
   language: en
+  favicon: img/favicon.png
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
@@ -51,6 +55,7 @@ plugins:
       cards_layout_options:
         background_color: "#ffffff"
         color: "#2e7d32"
+        logo: docs/img/favicon.png
         font_family: Source Sans 3
 
 extra:

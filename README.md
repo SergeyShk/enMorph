@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/SergeyShk/enMorph/master/docs/img/enmorph.png" alt="enMorph" width="480">
+</p>
+
 <h1 align="center">enMorph</h1>
 
 <p align="center">
@@ -12,10 +16,19 @@
 
 ---
 
-**enMorph** is a morphological analyzer of English: a Rust core with a Python API. For a word form it will find the analyses in a dictionary - the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features - choose among them by the sentence and give the forms of a lexeme by their features: plurals, verb forms and degrees of comparison.
+**enMorph** is a morphological analyzer of English: a Rust core with a Python API. For a word form it finds the analyses in a dictionary built from [Wiktionary](https://en.wiktionary.org) - the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features - orders them by probability, chooses among them by the sentence and builds the forms of the word: plurals, verb forms and degrees of comparison.
+
+It chooses the analysis of a word by its sentence with a small context model: its first analysis has the right part of speech, features and lemma for 93.22 % of the words of UD English EWT and 87.81 % of GENTLE, against 94.37 % and 88.64 % for Stanza and 73.27 % and 68.85 % for spaCy. It analyzes 173 thousand tokens per second in context and 969 thousand without, 5.1 and 28 times faster than spaCy; it lemmatizes 2.3 times slower than simplemma, whose lemmas are right less often on the UD test sets of EWT, GUM and PUD. Parts of speech, features and lemmas follow the UD guidelines and the conventions of the EWT treebank, so the results can be compared with spaCy, Stanza and other UD tools.
+
+* **[Analyzer](https://github.com/SergeyShk/enMorph/blob/master/docs/analyzer.md)** - the analyses of a word form by probability, the analyses of a sentence in context, lists of words and lemmatization, documents of the [anySeg](https://github.com/SergeyShk/anySeg) segmenter, own words by a sample word
+* **[Universal Dependencies](https://github.com/SergeyShk/enMorph/blob/master/docs/analysis.md#parts-of-speech-and-features--ud-)** - parts of speech, features and lemmas by the UD guidelines and the conventions of the EWT treebank; contractions, numbers, signs, abbreviations, addresses and names by rules, British and American spellings
+* **[Unknown words](https://github.com/SergeyShk/enMorph/blob/master/docs/analysis.md#unknown-words--guess-)** - analyses by a hyphen or by the ending, chosen by a small [model](https://github.com/SergeyShk/enMorph/blob/master/docs/models.md), and the forms of guessed words
+* **[Inflection](https://github.com/SergeyShk/enMorph/blob/master/docs/inflection.md)** - the forms of a lexeme and the form with given UD features: plurals, verb forms and degrees of comparison
+* **[The enmorph command](https://github.com/SergeyShk/enMorph/blob/master/docs/cli.md)** - lemmas, CoNLL-U, TSV or JSON Lines of text, tokens or CoNLL-U from files and the standard input
+* **[Comparison](https://github.com/SergeyShk/enMorph/blob/master/docs/comparison.md)** - accuracy, inflection and speed compared with simplemma, spaCy, Stanza and LemmInflect
 
 > [!WARNING]
-> Work in progress: so far the analyzer finds the analyses of the words of its dictionary and of own words, analyzes punctuation, numbers, abbreviations and names by rules, guesses unknown words, gives the forms of a lexeme by their features and chooses among the analyses by the sentence with a context model, in documents of the anySeg segmenter and in the `enmorph` command; the comparison with other analyzers comes in the next versions. Versions `0.1.0.devN` are published on TestPyPI, and the documentation site appears with the first release.
+> Work in progress: versions `0.1.0.devN` are published on TestPyPI, and the documentation site appears with the first release; before 1.0 the API may change between versions.
 
 ## Installation
 
@@ -91,8 +104,8 @@ Bug reports, ideas and pull requests are welcome - the [issues](https://github.c
 *   **crates/enmorph-dict-en** - the dictionary as a crate
 *   **crates/enmorph-py** - the Python module `enmorph._enmorph` built with PyO3
 *   **python/enmorph** - the Python package
-*   **scripts** - exporting Wiktionary and the counts of the treebank, the conventions of the dictionary, training the model of unknown words and checking the installed package before publishing
-*   **data** - the table of closed classes after UD English EWT and the model of unknown words
+*   **scripts** - exporting Wiktionary and the counts of the treebank, the conventions of the dictionary, training the context model and the model of unknown words, the figures of the documentation, checking the installed package before publishing and the comparison with other tools
+*   **data** - the table of closed classes after UD English EWT, the weights of the context model and of the model of unknown words, the analyses of sentences that check the context model
 *   **docs** - MkDocs documentation
 *   **tests** - tests of the Python package
 
@@ -104,4 +117,4 @@ Bug reports, ideas and pull requests are welcome - the [issues](https://github.c
 
 ## License
 
-The code is distributed under the [MIT](https://github.com/SergeyShk/enMorph/blob/master/LICENSE.txt) license. The dictionary is built from the English [Wiktionary](https://en.wiktionary.org) and the treebank [UD English EWT](https://github.com/UniversalDependencies/UD_English-EWT), and is distributed under the [CC BY-SA 4.0](https://github.com/SergeyShk/enMorph/blob/master/LICENSE-DICTIONARY.txt) license.
+The code is distributed under the [MIT](https://github.com/SergeyShk/enMorph/blob/master/LICENSE.txt) license. The dictionary is built from the English [Wiktionary](https://en.wiktionary.org) and the treebank [UD English EWT](https://github.com/UniversalDependencies/UD_English-EWT), its context model is trained on UD English EWT and on the genres of [UD English GUM](https://github.com/UniversalDependencies/UD_English-GUM) with open texts, and they are distributed under the [CC BY-SA 4.0](https://github.com/SergeyShk/enMorph/blob/master/LICENSE-DICTIONARY.txt) license.
