@@ -255,6 +255,9 @@ const UPPER_WORD: [f64; 3] = [0.00902, 0.01634, 0.83296];
 /// that have none, by EWT train: 940 of 6619, 36 of 599
 const ADDED_NAME: [f64; 2] = [0.142, 0.060];
 
+/// The same for a word with a capital at the start of a sentence, by EWT train: 25 of 3867
+const STARTING_NAME: f64 = 0.006;
+
 /// The case of a word or a lemma by its letters
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Case {
@@ -286,8 +289,15 @@ impl Rules {
         self.0[Tag::Adjective as usize]
     }
 
-    /// Analyses of a token, the most probable first: `found` are those of the dictionary
-    pub fn analyze(&self, token: &str, found: Vec<Analysis>, tags: &UdTags) -> Vec<Analysis> {
+    /// Analyses of a token, the most probable first: `found` are those of the dictionary; `start` -
+    /// the token starts a sentence
+    pub fn analyze(
+        &self,
+        token: &str,
+        found: Vec<Analysis>,
+        tags: &UdTags,
+        start: bool,
+    ) -> Vec<Analysis> {
         // A replacement character is a lost character of the text, not a sign
         if token.is_empty()
             || (token.chars()).any(|c| c.is_control() || c.is_whitespace() || c == '\u{FFFD}')
@@ -328,7 +338,7 @@ impl Rules {
         if analyses.is_empty() {
             return self.unknown(token);
         }
-        self.by_case(token, analyses, tags)
+        self.by_case(token, analyses, tags, start)
     }
 
     fn row(&self, token: &str, lemma: &str, tag: Tag, prob: f64) -> Analysis {
@@ -398,26 +408,37 @@ impl Rules {
     }
 
     /// The analyses of a word of two letters or more with a capital or in capitals, weighed by the
-    /// case of their lemmas, with a name if they have none (`Smiths` may be the plural of `Smith`)
-    fn by_case(&self, token: &str, mut analyses: Vec<Analysis>, tags: &UdTags) -> Vec<Analysis> {
+    /// case of their lemmas, with a name if they have none (`Smiths` may be the plural of `Smith`).
+    /// At the start of a sentence a capital comes from the position: the case of the lemmas does
+    /// not weigh, and the name is rare
+    fn by_case(
+        &self,
+        token: &str,
+        mut analyses: Vec<Analysis>,
+        tags: &UdTags,
+        start: bool,
+    ) -> Vec<Analysis> {
         let (likelihoods, share) = match case(token) {
             Case::Lower => return analyses,
-            Case::Capital => (CAPITAL_WORD, ADDED_NAME[0]),
-            Case::Upper => (UPPER_WORD, ADDED_NAME[1]),
+            Case::Capital if start => (None, STARTING_NAME),
+            Case::Capital => (Some(CAPITAL_WORD), ADDED_NAME[0]),
+            Case::Upper => (Some(UPPER_WORD), ADDED_NAME[1]),
         };
         if token.chars().filter(|c| c.is_alphabetic()).nth(1).is_none() {
             return analyses;
         }
-        for analysis in &mut analyses {
-            analysis.prob *= likelihoods[case(&analysis.lemma) as usize];
-        }
-        let total: f64 = analyses.iter().map(|analysis| analysis.prob).sum();
-        if total > 0.0 {
+        if let Some(likelihoods) = likelihoods {
             for analysis in &mut analyses {
-                analysis.prob /= total;
+                analysis.prob *= likelihoods[case(&analysis.lemma) as usize];
             }
+            let total: f64 = analyses.iter().map(|analysis| analysis.prob).sum();
+            if total > 0.0 {
+                for analysis in &mut analyses {
+                    analysis.prob /= total;
+                }
+            }
+            sort(&mut analyses);
         }
-        sort(&mut analyses);
         let pos = |analysis: &Analysis| tags.get(analysis.ud).map(|tag| tag.pos());
         let named = (analyses.iter())
             .any(|analysis| pos(analysis) == Some("PROPN") || case(&analysis.lemma) != Case::Lower);
@@ -844,6 +865,11 @@ mod tests {
     /// Analyses of a token by the rules over analyses of a dictionary: lemma, part of speech,
     /// features in CoNLL-U notation and share; the source is checked
     fn analyze(token: &str, found: &[Known]) -> Vec<Row> {
+        analyze_at(token, found, false)
+    }
+
+    /// The same for a token that starts a sentence or not
+    fn analyze_at(token: &str, found: &[Known], start: bool) -> Vec<Row> {
         let mut tags = UdTags::read(table(&[]), &[]).unwrap();
         let found: Vec<Analysis> = (found.iter())
             .map(|&(lemma, pos, feats, prob)| Analysis {
@@ -859,7 +885,7 @@ mod tests {
             .map(|analysis| (analysis.lemma.clone(), analysis.ud))
             .collect();
         let rules = Rules::new(&mut tags).unwrap();
-        (rules.analyze(token, found, &tags).into_iter())
+        (rules.analyze(token, found, &tags, start).into_iter())
             .map(|analysis| {
                 match analysis.source {
                     Source::Dictionary => {
@@ -1293,6 +1319,29 @@ mod tests {
         ] {
             assert_eq!(analyze(token, found).len(), found.len(), "{token}");
         }
+    }
+
+    #[test]
+    fn capitals_at_the_start_of_a_sentence() {
+        // The case of the lemmas does not weigh, and the name added is rare
+        let may: &[Known] = &[("may", "AUX", &[], 0.778), ("May", "PROPN", SING, 0.222)];
+        assert_eq!(
+            analyze_at("May", may, true)[0],
+            row("may", "AUX", "", 0.778)
+        );
+        let glass = analyze_at("Glass", &[("glass", "NOUN", SING, 1.0)], true);
+        assert_eq!(
+            glass,
+            [
+                row("glass", "NOUN", "Number=Sing", 0.994),
+                row("Glass", "PROPN", "Number=Sing", 0.006)
+            ]
+        );
+        // Capitals and a word without analyses are as elsewhere
+        let us: &[Known] = &[("we", "PRON", &[], 0.511), ("US", "PROPN", SING, 0.489)];
+        assert_eq!(analyze_at("US", us, true), analyze("US", us));
+        assert_eq!(analyze_at("Qzxw", &[], true), analyze("Qzxw", &[]));
+        assert_eq!(analyze_at("A", &[("a", "DET", &[], 1.0)], true).len(), 1);
     }
 
     #[test]

@@ -16,13 +16,22 @@ categories = ["text-processing"]
 default = ["bundled"]
 # The dictionary of enMorph from the crate enmorph-dict-en: Dictionary::bundled
 bundled = ["dep:enmorph-dict-en"]
+# The analysis of a document of the anySeg segmenter: Dictionary::annotate
+anyseg = ["dep:anyseg"]
+# The enmorph command: cargo install enmorph --features cli
+cli = ["anyseg"]
 # Building dictionaries: Builder
 build = []
 
+[[bin]]
+name = "enmorph"
+required-features = ["cli"]
+
 [dependencies]
+anyseg = { version = "0.7.0", optional = true, default-features = false, features = ["en"] }
 bytemuck = "1.25.2"
 crc32fast = "1.5.6"
-enmorph-dict-en = { version = "=0.1.0-dev.5", path = "../enmorph-dict-en", optional = true }
+enmorph-dict-en = { version = "=0.1.0-dev.6", path = "../enmorph-dict-en", optional = true }
 fst = "0.4.7"
 memmap2 = "0.9.12"
 once_cell = { version = "1.21.4", default-features = false, features = ["alloc"] }

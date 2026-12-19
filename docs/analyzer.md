@@ -153,6 +153,47 @@ Exceptions:
 
 <div class="metric-card" markdown>
 
+### Analysis of a document { #annotate }
+
+`annotate` · `anyseg.Document`
+{ .metric-meta }
+
+``` {.python .signature}
+annotate(document)
+```
+
+Fills the columns `lemma`, `upos` and `feats` of the words of a document of the [anySeg](https://sergeyshk.github.io/anySeg/) segmenter with the most probable analysis of every word and returns the same document; the earlier values of these columns are replaced. The segmenter splits contractions and possessives into words, as Universal Dependencies does: `don't` is `do` + `n't`, `Bush's` is `Bush` + `'s`. The words of such a token are analyzed by the token: `do` of `don't` is an auxiliary, `'s` after a pronoun is a verb (`it's`, `there's`), after `let` the pronoun `us` and after a noun a possessive, and the word before a verb is a pronoun (`that` of `that's`). A capital at the start of a sentence says nothing of the case of the lemma: `May` there is first the verb `may`. A word without analyses gets its lower case as the lemma and the part of speech `X`. The method releases the GIL. enMorph does not depend on anySeg: the document is an `anyseg.Document` or an object with the same `column("form")`, `multiword_tokens` (a token has `words`, a word has `index`), `sentences` (a sentence has `words`) and `set_columns`; an object without `sentences` is one sentence.
+
+| Parameter | Type | Default | Description |
+| :-------- | :--- | :------ | :---------- |
+| `document` | `anyseg.Document` | - | Document of the segmenter (`pip install anyseg`) |
+
+Exceptions:
+
+- `ValueError` - the words of the multiword tokens are not consecutive words of the document in order, or the first words of the sentences are not words of the document in order;
+- `TypeError` - an object that is not a document, a form that is not a string, a token without `words`, a word without `index` or with an index that is not an integer.
+
+=== "Code"
+
+    ``` python
+    from anyseg import Segmenter
+
+    document = morph.annotate(Segmenter("en").segment("That's Bush's dog."))
+    [(word.form, word.lemma, word.upos) for word in document.words]
+    ```
+
+=== "Result"
+
+    ```
+    [('That', 'that', 'PRON'), ("'s", 'be', 'AUX'), ('Bush', 'Bush', 'PROPN'), ("'s", "'s", 'PART'), ('dog', 'dog', 'NOUN'), ('.', '.', 'PUNCT')]
+    ```
+
+The command [`enmorph`](cli.md) analyzes files and the standard input in the same way.
+
+</div>
+
+<div class="metric-card" markdown>
+
 ### Word form in the dictionary { #is_known }
 
 `is_known` · `bool`
@@ -237,7 +278,7 @@ A sample that is not in the dictionary, a sample with lexemes of several parts o
 
 ## Threads and processes { #parallel }
 
-One analyzer can be used from several threads. `lemmatize` releases the GIL, so threads speed it up. `analyze_many` creates the analyses as Python objects, so threads speed it up little on any Python, the free-threaded one (3.14t, 3.15t) included: for a large text, `lemmatize` or processes are faster. The analyzer and analyses are pickled, so they work with `multiprocessing` and joblib: processes share the dictionary mapped into memory. A pickled analyzer keeps the absolute path of its dictionary file and its [own words](#words) and loads it again from that file. A pickled analysis keeps the dictionary file of its analyzer for `forms()` and `inflect()`: unpickled analyses share the analyzer of that file in the process, and take the dictionary of the package if the file is gone.
+One analyzer can be used from several threads. `lemmatize` and `annotate` release the GIL, so threads speed them up. `analyze_many` creates the analyses as Python objects, so threads speed it up little on any Python, the free-threaded one (3.14t, 3.15t) included: for a large text, `lemmatize` or processes are faster. The analyzer and analyses are pickled, so they work with `multiprocessing` and joblib: processes share the dictionary mapped into memory. A pickled analyzer keeps the absolute path of its dictionary file and its [own words](#words) and loads it again from that file. A pickled analysis keeps the dictionary file of its analyzer for `forms()` and `inflect()`: unpickled analyses share the analyzer of that file in the process, and take the dictionary of the package if the file is gone.
 
 === "Code"
 
