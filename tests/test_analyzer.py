@@ -109,8 +109,12 @@ def test_irregular_words(morph):
 
 
 def test_case_does_not_matter(morph):
+    # The case of the word weighs the analyses, but they are the same
+    def found(word):
+        return sorted((a.lemma, a.pos, sorted(a.feats.items())) for a in morph.analyze(word))
+
     for word in ["CHILDREN", "Children", "cHiLdReN"]:
-        assert morph.analyze(word) == morph.analyze("children")
+        assert found(word) == found("children")
     assert morph.analyze("Children")[0].word == "children"
 
 
@@ -335,6 +339,15 @@ def test_shares_of_the_rules(morph):
     # Lowercase days and months and lowercase am are words
     for token in ["sun", "feb", "am", "pm"]:
         assert "rule" not in {a.source for a in morph.analyze(token)}, token
+    # A capital inside a lowercase word makes a name, letters and digits a code
+    assert shares("wikiHow") == [("wikiHow", "PROPN", 1.0, "rule")]
+    assert shares("32A") == [("32a", "NOUN", 0.578, "rule"), ("32A", "PROPN", 0.422, "rule")]
+
+
+def test_the_case_of_a_lowercase_word_weighs_its_lemmas(morph):
+    assert morph.analyze("apple")[0].lemma == "apple"
+    assert morph.analyze("Apple")[0].lemma == "Apple"
+    assert morph.lemmatize(["court", "bill", "president"]) == ["court", "bill", "president"]
 
 
 def test_an_unseen_old_analysis_gives_way_to_another_word(morph):
@@ -771,6 +784,14 @@ def test_words_with_a_hyphen_are_guessed_by_their_last_part(morph):
         "three-days",
     ]
     assert "retacheth" not in [form.word for form in morph.analyze("retach")[0].forms()]
+    # A name after the hyphen makes an adjective or a name, a decade a noun
+    assert [(analysis.lemma, analysis.pos) for analysis in morph.analyze("anti-American")] == [
+        ("anti-American", "ADJ"),
+        ("anti-American", "PROPN"),
+    ]
+    assert [(analysis.lemma, analysis.pos) for analysis in morph.analyze("mid-1980s")] == [
+        ("mid-1980s", "NOUN")
+    ]
 
 
 def without_section(data: bytes, number: int) -> bytes:
@@ -1222,7 +1243,7 @@ def test_analyze_sentence(morph):
         for analysis in dog
         if (analysis.pos, analysis.feats) == (dog[0].pos, dog[0].feats)
     ]
-    assert [analysis.lemma for analysis in alike][:2] == ["dog", "DOG"]
+    assert [analysis.lemma for analysis in alike][:2] == ["dog", "Dog"]
     assert alike[0].prob > 0.9 > 0.1 > alike[1].prob
     assert morph.analyze_sentence(iter(("fish",)))[0][0].pos in {"NOUN", "VERB"}
     assert morph.analyze_sentence([]) == []

@@ -251,6 +251,13 @@ const CAPITAL_WORD: [f64; 3] = [0.07286, 0.89402, 0.08578];
 /// The same for a word in capitals: 1367 of 151595, 165 of 10159, 1106 of 1326
 const UPPER_WORD: [f64; 3] = [0.00902, 0.01634, 0.83296];
 
+/// The same for a lowercase word: 139184 of 151595, 910 of 10159, 107 of 1326
+const LOWER_WORD: [f64; 3] = [0.91815, 0.08966, 0.08126];
+
+/// Share of the noun among the analyses of an unknown code of letters and digits, the rest a name,
+/// by EWT and GUM train: 26 of 45 (`x33907`, `83N`; `32A`)
+const CODE_NOUN: f64 = 0.578;
+
 /// Shares of the name added to the analyses of a word with a capital and of a word in capitals
 /// that have none, by EWT train: 940 of 6619, 36 of 599
 const ADDED_NAME: [f64; 2] = [0.142, 0.060];
@@ -287,6 +294,16 @@ impl Rules {
     /// The tag of an adjective of the positive degree
     pub fn adjective(&self) -> u16 {
         self.0[Tag::Adjective as usize]
+    }
+
+    /// The tag of a name in the singular
+    pub fn name(&self) -> u16 {
+        self.0[Tag::Name as usize]
+    }
+
+    /// The tag of a decade in digits
+    pub fn decade(&self) -> u16 {
+        self.0[Tag::Decade as usize]
     }
 
     /// Analyses of a token, the most probable first: `found` are those of the dictionary; `start` -
@@ -372,7 +389,8 @@ impl Rules {
     }
 
     /// Analyses of a token that neither the dictionary nor the tables have: a number, a year, an
-    /// address, initials, a word with a capital or in capitals; none for another token
+    /// address, initials, a word with a capital, in capitals or with a capital inside, a code of
+    /// letters and digits; none for another token
     fn unknown(&self, token: &str) -> Vec<Analysis> {
         let row = |lemma: &str, tag: Tag, prob: f64| vec![self.row(token, lemma, tag, prob)];
         if let Some((lemma, tag)) = number(token) {
@@ -403,14 +421,25 @@ impl Rules {
                 self.row(token, token, Tag::Name, CAPS_NAME),
                 self.row(token, token, Tag::Noun, 1.0 - CAPS_NAME),
             ],
+            // A name of a brand or a product with a capital inside: `wikiHow`, `eSpeak`
+            Case::Lower
+                if token.chars().any(char::is_uppercase)
+                    && token.chars().all(|c| c.is_alphabetic() || c == '\'') =>
+            {
+                row(token, Tag::Name, 1.0)
+            }
+            _ if code(token) => vec![
+                self.row(token, &token.to_lowercase(), Tag::Noun, CODE_NOUN),
+                self.row(token, token, Tag::Name, 1.0 - CODE_NOUN),
+            ],
             _ => Vec::new(),
         }
     }
 
-    /// The analyses of a word of two letters or more with a capital or in capitals, weighed by the
-    /// case of their lemmas, with a name if they have none (`Smiths` may be the plural of `Smith`).
-    /// At the start of a sentence a capital comes from the position: the case of the lemmas does
-    /// not weigh, and the name is rare
+    /// The analyses of a word of two letters or more weighed by the case of their lemmas, so that a
+    /// lowercase word is rarely a name (`apple`); a word with a capital or in capitals has a name if
+    /// they have none (`Smiths` may be the plural of `Smith`). At the start of a sentence a capital
+    /// comes from the position: the case of the lemmas does not weigh, and the name is rare
     fn by_case(
         &self,
         token: &str,
@@ -419,10 +448,16 @@ impl Rules {
         start: bool,
     ) -> Vec<Analysis> {
         let (likelihoods, share) = match case(token) {
-            Case::Lower => return analyses,
-            Case::Capital if start => (None, STARTING_NAME),
-            Case::Capital => (Some(CAPITAL_WORD), ADDED_NAME[0]),
-            Case::Upper => (Some(UPPER_WORD), ADDED_NAME[1]),
+            // Lemmas of one case weigh the same
+            Case::Lower
+                if (analyses.iter()).all(|analysis| case(&analysis.lemma) == Case::Lower) =>
+            {
+                return analyses;
+            }
+            Case::Lower => (Some(LOWER_WORD), None),
+            Case::Capital if start => (None, Some(STARTING_NAME)),
+            Case::Capital => (Some(CAPITAL_WORD), Some(ADDED_NAME[0])),
+            Case::Upper => (Some(UPPER_WORD), Some(ADDED_NAME[1])),
         };
         if token.chars().filter(|c| c.is_alphabetic()).nth(1).is_none() {
             return analyses;
@@ -439,6 +474,9 @@ impl Rules {
             }
             sort(&mut analyses);
         }
+        let Some(share) = share else {
+            return analyses;
+        };
         let pos = |analysis: &Analysis| tags.get(analysis.ud).map(|tag| tag.pos());
         let named = (analyses.iter())
             .any(|analysis| pos(analysis) == Some("PROPN") || case(&analysis.lemma) != Case::Lower);
@@ -835,6 +873,13 @@ fn initials(token: &str) -> bool {
         }
 }
 
+/// Whether a token is a code of ASCII letters and digits, both: `x33907`, `32A`, `dc10`
+fn code(token: &str) -> bool {
+    token.chars().all(|c| c.is_ascii_alphanumeric())
+        && token.chars().any(|c| c.is_ascii_digit())
+        && token.chars().any(|c| c.is_ascii_alphabetic())
+}
+
 /// Whether a word with a capital may be a name in the plural: it ends in `s`, not in `ss`, `us` or
 /// `is`, after a lowercase letter (`Smiths`, not `Davis`)
 fn plural(token: &str) -> bool {
@@ -1072,7 +1117,7 @@ mod tests {
             assert_eq!(analyze(token, &[]), fraction, "{token}");
         }
         assert_eq!(analyze("'72", &[]), one("'72", "NUM", CARDINAL));
-        for token in ["1.", "1..2", "--5", "1a", "−5", "½", "'7", "'720", "١٢"] {
+        for token in ["1.", "1..2", "--5", "−5", "½", "'7", "'720", "١٢"] {
             assert!(number(token).is_none() && !year(token), "{token}");
             assert!(analyze(token, &[]).is_empty(), "{token}");
         }
@@ -1270,10 +1315,21 @@ mod tests {
                 row("QZXW", "NOUN", "Number=Sing", 0.354)
             ]
         );
+        assert_eq!(analyze("iQzxw", &[]), one("iQzxw", "PROPN", "Number=Sing"));
+        for (token, lemma) in [("1Qzxw", "1qzxw"), ("x33907", "x33907"), ("1a", "1a")] {
+            assert_eq!(
+                analyze(token, &[]),
+                [
+                    row(lemma, "NOUN", "Number=Sing", 0.578),
+                    row(token, "PROPN", "Number=Sing", 0.422)
+                ],
+                "{token}"
+            );
+        }
         for token in [
             "qzxw",
-            "iQzxw",
-            "1Qzxw",
+            "i-Qzxw",
+            "1-Qzxw",
             "",
             "a b",
             "Q\u{0}",
@@ -1292,6 +1348,18 @@ mod tests {
         let us: &[Known] = &[("we", "PRON", &[], 0.511), ("US", "PROPN", SING, 0.489)];
         assert_eq!(first("US", us).0, "US");
         assert_eq!(first("us", us).0, "we");
+        // A lowercase word is rarely a name
+        let apple: &[Known] = &[
+            ("Apple", "PROPN", SING, 0.81),
+            ("apple", "NOUN", SING, 0.19),
+        ];
+        assert_eq!(
+            analyze("apple", apple),
+            [
+                row("apple", "NOUN", "Number=Sing", 0.70606),
+                row("Apple", "PROPN", "Number=Sing", 0.29394)
+            ]
+        );
         // A name is added to the analyses of a word without one
         let children = analyze("Children", &[("child", "NOUN", PLUR, 1.0)]);
         assert_eq!(

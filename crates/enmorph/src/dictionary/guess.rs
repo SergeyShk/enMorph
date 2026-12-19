@@ -1,6 +1,7 @@
 //! Guessing of lowercase words that the dictionary does not have: a word with a hyphen by its last
-//! part (`pre-meeting`) and any other by the forms of the dictionary words with the same ending and
-//! their inflection tables. The lemma and the forms are those of the whole word
+//! part (`pre-meeting`) or as a compound with a name or a decade (`anti-American`, `mid-1980s`), and
+//! any other by the forms of the dictionary words with the same ending and their inflection tables.
+//! The lemma and the forms are those of the whole word
 
 use super::paradigm::{Features, Paradigms};
 use super::{Analysis, Dictionary, Entry, Source, guess_list};
@@ -11,6 +12,10 @@ const HYPHENATED: [&str; 5] = ["NOUN", "ADJ", "VERB", "ADV", "NUM"];
 
 /// First parts of a word with a hyphen that make verbs of verbs: `re-trained` is no adjective
 const VERB_PREFIXES: [&str; 3] = ["co", "de", "re"];
+
+/// Shares of the adjective and the name of a word with a hyphen whose last part has a capital, by
+/// EWT and GUM train: 19 and 5 of 24 (`anti-American`, `pro-Beijing`; `mini-MMPI`)
+const NAMED_COMPOUND: [f64; 2] = [0.792, 0.208];
 
 /// The shortest word guessed by its ending, in letters: an ending of a shorter word tells nothing
 const MIN_GUESSED: usize = 3;
@@ -65,6 +70,9 @@ pub struct GuessCandidate {
 impl Dictionary {
     /// Analyses of an unknown lowercase word, the most probable first; empty if nothing fits
     pub(super) fn guess(&self, word: &str) -> Vec<Analysis> {
+        if let Some(analyses) = self.of_name_or_decade(word) {
+            return analyses;
+        }
         if !word
             .chars()
             .all(|c| (c.is_alphabetic() && !c.is_uppercase()) || c == '-')
@@ -76,6 +84,47 @@ impl Dictionary {
             return self.hyphenated(word);
         }
         self.by_ending(word)
+    }
+
+    /// A word with a hyphen after a lowercase first part whose last part is a name or a decade: an
+    /// adjective or a name (`anti-American`, `pro-Beijing`), a noun (`mid-1980s`); `None` for
+    /// another word
+    fn of_name_or_decade(&self, word: &str) -> Option<Vec<Analysis>> {
+        let (head, last) = word.rsplit_once('-')?;
+        if head.is_empty()
+            || head.starts_with('-')
+            || head.ends_with('-')
+            || !head.chars().all(|c| c.is_lowercase() || c == '-')
+            || word.chars().count() > MAX_GUESSED
+        {
+            return None;
+        }
+        let row = |lemma: String, ud: u16, prob: f64| Analysis {
+            word: word.to_owned(),
+            lemma,
+            ud,
+            prob,
+            source: Source::Guess,
+            entry: None,
+        };
+        let first = last.chars().next()?;
+        if first.is_uppercase() && last.chars().all(char::is_alphabetic) {
+            let [adjective, name] = NAMED_COMPOUND;
+            return Some(vec![
+                row(word.to_owned(), self.rules.adjective(), adjective),
+                row(word.to_owned(), self.rules.name(), name),
+            ]);
+        }
+        if !first.is_ascii_digit() {
+            return None;
+        }
+        let decade = self.rules.decade();
+        let analyses = (self.rules.analyze(last, Vec::new(), &self.ud, false))
+            .into_iter()
+            .filter(|analysis| analysis.ud == decade)
+            .map(|analysis| row(format!("{head}-{}", analysis.lemma), decade, 1.0))
+            .collect();
+        Some(analyses)
     }
 
     /// A word with a hyphen: the analyses of its last part, whose stem takes the first part; a
@@ -533,6 +582,29 @@ mod tests {
     }
 
     #[test]
+    fn a_compound_with_a_name_or_a_decade() {
+        let dictionary = dictionary(None);
+        assert_eq!(
+            summary(&dictionary, "anti-Qzxw"),
+            [
+                ("anti-Qzxw".into(), "anti-Qzxw".into(), "ADJ".into()),
+                ("anti-Qzxw".into(), "anti-Qzxw".into(), "PROPN".into()),
+            ]
+        );
+        assert_eq!(
+            summary(&dictionary, "mid-1980s"),
+            [("mid-1980s".into(), "mid-1980s".into(), "NOUN".into())]
+        );
+        // Neither a year nor a part with digits and letters, nor a first part with a capital
+        for word in ["mid-2004", "pre-Qz1", "Anti-Qzxw", "q1-Qzxw", "-Qzxw"] {
+            assert!(
+                (dictionary.analyze(word).iter()).all(|analysis| analysis.source != Source::Guess),
+                "{word}"
+            );
+        }
+    }
+
+    #[test]
     fn the_forms_of_a_guessed_word_are_guessed() {
         let dictionary = dictionary(Some(10));
         let zoras = &dictionary.analyze("zoras")[0];
@@ -593,8 +665,11 @@ mod tests {
         // Neither another spelling of the same features nor an old form, but its own
         assert_eq!(words("re-learned"), ["re-learn", "re-learned"]);
         assert_eq!(words("re-learnt"), ["re-learn", "re-learned", "re-learnt"]);
-        // A word of the dictionary has all of them
-        assert_eq!(words("learned"), ["learn", "learned", "learnt", "lernt"]);
+        // A word of the dictionary has all of them but an old form of another start, which has a
+        // table of its own
+        assert_eq!(words("learned"), ["learn", "learned", "learnt"]);
+        assert_eq!(words("lernt"), ["lernt"]);
+        assert_eq!(dictionary.analyze("lernt")[0].lemma, "learn");
     }
 
     #[test]
