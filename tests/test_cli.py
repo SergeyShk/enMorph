@@ -42,6 +42,8 @@ def test_formats(tmp_path):
     # CoNLL-U is the document of anySeg with the columns of annotate
     document = Analyzer().annotate(Segmenter("en").segment(TEXT))
     assert run("-f", "conllu", str(path)).stdout == document.to_conllu()
+    plain = Analyzer().annotate(Segmenter("en").segment(TEXT), context=False)
+    assert run("-f", "conllu", "--no-context", str(path)).stdout == plain.to_conllu()
     sentence = json.loads(run("-f", "jsonl", str(path)).stdout)
     assert sentence["text"] == TEXT.strip()
     words = sentence["words"]
@@ -51,7 +53,8 @@ def test_formats(tmp_path):
     assert {analysis["pos"] for analysis in analyses} == {"AUX", "VERB"}
     assert (analyses[0]["lemma"], analyses[0]["pos"]) == ("be", "AUX")
     assert analyses[0]["feats"]["Tense"] == "Pres"
-    assert analyses[0]["source"] == "dictionary" and 0.5 < analyses[0]["prob"] < 1
+    assert analyses[0]["source"] == "dictionary" and 0 < analyses[0]["prob"] < 1
+    assert analyses[0]["prob"] == max(analysis["prob"] for analysis in analyses)
     assert sum(analysis["prob"] for analysis in analyses) == pytest.approx(1)
     assert [word["analyses"][0]["lemma"] for word in words] == document.column("lemma")
 

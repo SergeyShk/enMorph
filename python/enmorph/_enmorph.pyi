@@ -125,7 +125,10 @@ class Analyzer:
     def lemmatize(self, words: Iterable[str]) -> list[str]:
         """Lemmas of a list of word forms"""
 
-    def annotate(self, document: _D) -> _D:
+    def analyze_sentence(self, words: Iterable[str]) -> list[list[Analysis]]:
+        """Analyses of the words of a sentence in context"""
+
+    def annotate(self, document: _D, *, context: bool = True) -> _D:
         """Analysis of a document of the anySeg segmenter"""
 
     def is_known(self, word: str) -> bool:

@@ -1,4 +1,5 @@
 import pickle
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -168,33 +169,40 @@ def test_long_sentence(morph):
     forms = ["the", "mice", "are", "here"] * 3000
     forms[8192] = "May"
     document = Document(forms)
-    morph.annotate(document)
+    morph.annotate(document, context=False)
     first = [morph.analyze(form)[0] for form in forms]
     assert document.columns["upos"] == [analysis.pos for analysis in first]
     assert document.columns["lemma"] == [analysis.lemma for analysis in first]
     assert document.columns["lemma"][8192] == "May"
+    # In context as analyze_sentence
+    morph.annotate(document)
+    first = [analyses[0] for analyses in morph.analyze_sentence(forms)]
+    assert document.columns["upos"] == [analysis.pos for analysis in first]
+    assert document.columns["lemma"] == [analysis.lemma for analysis in first]
 
 
-def test_document_sentences(morph):
+@pytest.mark.parametrize("context", [True, False])
+def test_document_sentences(morph, context):
     forms = ["They", "know", "May", "is", "late"]
     document = SentencesDocument(
         forms,
         sentences=[Sentence([Word(i) for i in range(2)]), Sentence([Word(2), Word(3), Word(4)])],
     )
-    morph.annotate(document)
+    morph.annotate(document, context=context)
     first, second = Document(forms[:2]), Document(forms[2:])
-    morph.annotate(first)
-    morph.annotate(second)
+    morph.annotate(first, context=context)
+    morph.annotate(second, context=context)
     assert document.columns == {
         name: first.columns[name] + second.columns[name] for name in first.columns
     }
-    assert document.columns["lemma"][2] == "may"
     # Without sentences the document is one sentence; a sentence without words starts none
     whole = Document(forms)
-    morph.annotate(whole)
-    assert whole.columns["lemma"][2] == "May"
+    morph.annotate(whole, context=context)
+    if not context:
+        assert document.columns["lemma"][2] == "may"
+        assert whole.columns["lemma"][2] == "May"
     document = SentencesDocument(forms, sentences=[Sentence([Word(0)]), Sentence([])])
-    morph.annotate(document)
+    morph.annotate(document, context=context)
     assert document.columns == whole.columns
     for sentences in [
         [Sentence([Word(1)]), Sentence([Word(0)])],
@@ -214,12 +222,11 @@ def test_document_protocol(morph):
     assert document.columns == {
         "lemma": ["do", "not", "go"],
         "upos": ["AUX", "PART", "VERB"],
-        "feats": [
-            "Mood=Ind|Number=Sing|Person=1|Tense=Pres|VerbForm=Fin",
-            "Polarity=Neg",
-            "VerbForm=Inf",
-        ],
+        "feats": ["Mood=Imp|VerbForm=Fin", "Polarity=Neg", "VerbForm=Inf"],
     }
+    # Without context the first analysis of the dictionary
+    morph.annotate(document, context=False)
+    assert document.columns["feats"][0] == "Mood=Ind|Number=Sing|Person=1|Tense=Pres|VerbForm=Fin"
     # A token without words gives none
     document = Document(["mice"], [Token([])])
     morph.annotate(document)
@@ -278,3 +285,28 @@ def test_document_types(morph):
         morph.annotate(Broken())
     assert isinstance(error.value.__cause__, AttributeError)
     assert "tokens" in str(error.value.__cause__)
+
+
+def test_context(morph, segmenter, tmp_path):
+    # The analysis in context chooses by the words around, as analyze_sentence
+    text = "Please book a room. The book is here."
+    document = morph.annotate(segmenter.segment(text))
+    assert document.column("upos")[1] == "VERB"
+    assert document.column("upos")[6] == "NOUN"
+    words = [word.form for word in document.words]
+    sentence = morph.analyze_sentence(words[:5]) + morph.analyze_sentence(words[5:])
+    assert document.column("lemma") == [analyses[0].lemma for analyses in sentence]
+    plain = morph.annotate(segmenter.segment(text), context=False)
+    assert plain.column("upos")[1] == morph.analyze("book")[0].pos
+    # A dictionary without the context model: only without context
+    data = morph.path.read_bytes()
+    at = 16
+    while (end := at + 8 + (int.from_bytes(data[at : at + 8], "little") + 7) // 8 * 8) < len(data):
+        at = end
+    body = data[16:at] + bytes(8)
+    path = tmp_path / "plain.dict"
+    path.write_bytes(data[:12] + zlib.crc32(body).to_bytes(4, "little") + body)
+    without = Analyzer(path)
+    with pytest.raises(ValueError, match="annotate with context=False"):
+        without.annotate(segmenter.segment(text))
+    assert columns(without.annotate(segmenter.segment(text), context=False)) == columns(plain)

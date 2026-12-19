@@ -153,24 +153,62 @@ Exceptions:
 
 <div class="metric-card" markdown>
 
+### Analyses of a sentence { #analyze_sentence }
+
+`analyze_sentence` · `list[list[Analysis]]`
+{ .metric-meta }
+
+``` {.python .signature}
+analyze_sentence(words)
+```
+
+Analyses of the words of a sentence, as with [`analyze`](#analyze), ordered by the context model: by the probability of their part of speech and features in this sentence, so the first analysis of a word is the one that fits the words around it. Analyses that differ only in the lemma (`dog` and `Dog`) share that probability by their probabilities in `analyze` and keep their order. The words are those of one sentence in order, each analyzed on its own, as the segmenter gives them (`do` and `n't` of `don't`); a capital at the start of the sentence says nothing of the case of the lemma. A sentence longer than 256 words is analyzed by parts. The method releases the GIL.
+
+| Parameter | Type | Default | Description |
+| :-------- | :--- | :------ | :---------- |
+| `words` | `Iterable[str]` | - | Words of the sentence: a list, a tuple, a generator |
+
+Exceptions:
+
+- `ValueError` - the dictionary has no context model;
+- `TypeError` - a string or bytes instead of a collection of words, a word that is not a string.
+
+=== "Code"
+
+    ``` python
+    sentence = morph.analyze_sentence(["Please", "book", "a", "room"])
+    [(analyses[0].lemma, analyses[0].pos) for analyses in sentence]
+    ```
+
+=== "Result"
+
+    ```
+    [('please', 'INTJ'), ('book', 'VERB'), ('a', 'DET'), ('room', 'NOUN')]
+    ```
+
+</div>
+
+<div class="metric-card" markdown>
+
 ### Analysis of a document { #annotate }
 
 `annotate` · `anyseg.Document`
 { .metric-meta }
 
 ``` {.python .signature}
-annotate(document)
+annotate(document, *, context=True)
 ```
 
-Fills the columns `lemma`, `upos` and `feats` of the words of a document of the [anySeg](https://sergeyshk.github.io/anySeg/) segmenter with the most probable analysis of every word and returns the same document; the earlier values of these columns are replaced. The segmenter splits contractions and possessives into words, as Universal Dependencies does: `don't` is `do` + `n't`, `Bush's` is `Bush` + `'s`. The words of such a token are analyzed by the token: `do` of `don't` is an auxiliary, `'s` after a pronoun is a verb (`it's`, `there's`), after `let` the pronoun `us` and after a noun a possessive, and the word before a verb is a pronoun (`that` of `that's`). A capital at the start of a sentence says nothing of the case of the lemma: `May` there is first the verb `may`. A word without analyses gets its lower case as the lemma and the part of speech `X`. The method releases the GIL. enMorph does not depend on anySeg: the document is an `anyseg.Document` or an object with the same `column("form")`, `multiword_tokens` (a token has `words`, a word has `index`), `sentences` (a sentence has `words`) and `set_columns`; an object without `sentences` is one sentence.
+Fills the columns `lemma`, `upos` and `feats` of the words of a document of the [anySeg](https://sergeyshk.github.io/anySeg/) segmenter with the most probable analysis of every word in the context of its sentence, as [`analyze_sentence`](#analyze_sentence) chooses it, and returns the same document; the earlier values of these columns are replaced. With `context=False` the analyses are ordered as [`analyze`](#analyze) orders them. The segmenter splits contractions and possessives into words, as Universal Dependencies does: `don't` is `do` + `n't`, `Bush's` is `Bush` + `'s`. The words of such a token are analyzed by the token: `do` of `don't` is an auxiliary, `'s` after a pronoun is a verb (`it's`, `there's`), after `let` the pronoun `us` and after a noun a possessive, and the word before a verb is a pronoun (`that` of `that's`). A capital at the start of a sentence says nothing of the case of the lemma: `May` there is first the verb `may`. A word without analyses gets its lower case as the lemma and the part of speech `X`. The method releases the GIL. enMorph does not depend on anySeg: the document is an `anyseg.Document` or an object with the same `column("form")`, `multiword_tokens` (a token has `words`, a word has `index`), `sentences` (a sentence has `words`) and `set_columns`; an object without `sentences` is one sentence.
 
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |
 | `document` | `anyseg.Document` | - | Document of the segmenter (`pip install anyseg`) |
+| `context` | `bool` | `True` | Choose the analyses by the context model |
 
 Exceptions:
 
-- `ValueError` - the words of the multiword tokens are not consecutive words of the document in order, or the first words of the sentences are not words of the document in order;
+- `ValueError` - the words of the multiword tokens are not consecutive words of the document in order, or the first words of the sentences are not words of the document in order, or the analysis is in context and the dictionary has no context model;
 - `TypeError` - an object that is not a document, a form that is not a string, a token without `words`, a word without `index` or with an index that is not an integer.
 
 === "Code"
@@ -229,9 +267,9 @@ Exceptions:
 
 ## Dictionary { #dictionary }
 
-The dictionary of the package is built from the English [Wiktionary](https://en.wiktionary.org) of October 2026: 1.06 million word forms of 769 thousand lexemes. Determiners, pronouns, prepositions, conjunctions and auxiliaries come from a table after the treebank [UD English EWT](https://github.com/UniversalDependencies/UD_English-EWT), whose conventions the lemmas and features follow ([Word analysis](analysis.md#ud)). The probabilities of analyses come from the training part of UD English EWT; word forms it does not have get equal shares, but a British or American spelling takes the counts of the other spelling, and for a form of several verbs that the treebank has in other forms the shares follow the frequency of the verbs. The rules take their shares from the training parts of UD English EWT and [UD English GUM](https://github.com/UniversalDependencies/UD_English-GUM). A small model of [unknown words](analysis.md#guess) learned from the lowercase words of the dictionary and the unknown words of the training part of UD English EWT. The dictionary is distributed under the [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) license.
+The dictionary of the package is built from the English [Wiktionary](https://en.wiktionary.org) of October 2026: 1.06 million word forms of 769 thousand lexemes. Determiners, pronouns, prepositions, conjunctions and auxiliaries come from a table after the treebank [UD English EWT](https://github.com/UniversalDependencies/UD_English-EWT), whose conventions the lemmas and features follow ([Word analysis](analysis.md#ud)). The probabilities of analyses come from the training part of UD English EWT; word forms it does not have get equal shares, but a British or American spelling takes the counts of the other spelling, and for a form of several verbs that the treebank has in other forms the shares follow the frequency of the verbs. The rules take their shares from the training parts of UD English EWT and [UD English GUM](https://github.com/UniversalDependencies/UD_English-GUM). A small model of [unknown words](analysis.md#guess) learned from the lowercase words of the dictionary and the unknown words of the training part of UD English EWT. The context model of [`analyze_sentence`](#analyze_sentence) and [`annotate`](#annotate) learned from the training parts of UD English EWT and of the genres of UD English GUM with open texts. The dictionary is distributed under the [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) license.
 
-The property `dictionary_info` describes the dictionary of the analyzer: the source and its snapshot with its SHA-256, the license, the release of Universal Dependencies and the treebanks of the probabilities with their licenses, for a dictionary with a model of [unknown words](analysis.md#guess) the snapshot and the number of the dictionary words it learned from and the training part of the treebank of its weights with its SHA-256 (`paradigms`), the number of word forms and the checksum of the file. Every access returns a new dict; its type for type checkers is `enmorph.DictionaryInfo`, of `paradigms` - `enmorph.ParadigmsInfo`.
+The property `dictionary_info` describes the dictionary of the analyzer: the source and its snapshot with its SHA-256, the license, the release of Universal Dependencies and the treebanks of the probabilities with their licenses, for a dictionary with a model of [unknown words](analysis.md#guess) the snapshot and the number of the dictionary words it learned from and the training part of the treebank of its weights with its SHA-256 (`paradigms`), for a dictionary with a context model the release and the treebanks of its training with their licenses (`context`), the number of word forms and the checksum of the file. Every access returns a new dict; its type for type checkers is `enmorph.DictionaryInfo`, of `paradigms` - `enmorph.ParadigmsInfo`, of `context` - `enmorph.ContextInfo`.
 
 === "Code"
 
@@ -278,7 +316,7 @@ A sample that is not in the dictionary, a sample with lexemes of several parts o
 
 ## Threads and processes { #parallel }
 
-One analyzer can be used from several threads. `lemmatize` and `annotate` release the GIL, so threads speed them up. `analyze_many` creates the analyses as Python objects, so threads speed it up little on any Python, the free-threaded one (3.14t, 3.15t) included: for a large text, `lemmatize` or processes are faster. The analyzer and analyses are pickled, so they work with `multiprocessing` and joblib: processes share the dictionary mapped into memory. A pickled analyzer keeps the absolute path of its dictionary file and its [own words](#words) and loads it again from that file. A pickled analysis keeps the dictionary file of its analyzer for `forms()` and `inflect()`: unpickled analyses share the analyzer of that file in the process, and take the dictionary of the package if the file is gone.
+One analyzer can be used from several threads. `lemmatize`, `analyze_sentence` and `annotate` release the GIL, so threads speed them up. `analyze_many` creates the analyses as Python objects, so threads speed it up little on any Python, the free-threaded one (3.14t, 3.15t) included: for a large text, `lemmatize` or processes are faster. The analyzer and analyses are pickled, so they work with `multiprocessing` and joblib: processes share the dictionary mapped into memory. A pickled analyzer keeps the absolute path of its dictionary file and its [own words](#words) and loads it again from that file. A pickled analysis keeps the dictionary file of its analyzer for `forms()` and `inflect()`: unpickled analyses share the analyzer of that file in the process, and take the dictionary of the package if the file is gone.
 
 === "Code"
 

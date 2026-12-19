@@ -4,7 +4,7 @@
 enmorph [options] [file ...]
 ```
 
-The command analyzes text from files or the standard input and writes lemmas, parts of speech and [Universal Dependencies](https://universaldependencies.org/) features in one of four formats. It is installed with the package (`pip install enmorph`) and also runs as `python -m enmorph`; without Python, `cargo install enmorph --features cli` installs it. Every word gets its most probable analysis, as [`annotate`](analyzer.md#annotate) gives it: the first word of a sentence and the words of a multiword token are analyzed by their place. The Rust core segments, analyzes and writes in one thread: about 1.2 million tokens per second in lemmas and 1 million in CoNLL-U.
+The command analyzes text from files or the standard input and writes lemmas, parts of speech and [Universal Dependencies](https://universaldependencies.org/) features in one of four formats. It is installed with the package (`pip install enmorph`) and also runs as `python -m enmorph`; without Python, `cargo install enmorph --features cli` installs it. Every word gets its most probable analysis in the context of its sentence, as [`annotate`](analyzer.md#annotate) gives it: the first word of a sentence and the words of a multiword token are analyzed by their place. The Rust core segments, analyzes and writes in one thread: about 180 thousand tokens per second in context, and with `--no-context` about 1.1 million in lemmas and 950 thousand in CoNLL-U.
 
 ``` bash
 echo "The children didn't see it." | enmorph
@@ -20,6 +20,7 @@ the child do not see it .
 | :----- | :------ | :---------- |
 | `-f`, `--format` | `lemmas` | [Output format](#formats): `lemmas`, `conllu`, `tsv`, `jsonl` |
 | `-i`, `--input` | `text` | [Input](#input): `text`, `tokens`, `conllu` |
+| `--no-context` | | Order the analyses of a word as [`analyze`](analyzer.md#analyze) does, without the context model; a dictionary without the model needs it |
 | `-d`, `--dictionary` | the package dictionary | An enMorph dictionary file, checked whole as with [`verify=True`](analyzer.md#parameters) |
 | `-w`, `--words` | | A file of [own words](analyzer.md#words): per line a word and its sample separated by a tab, and the part of speech if the sample has lexemes of several (several are separated by commas: `ADJ,NOUN`); the option may repeat |
 | `-o`, `--output` | the standard output | The result file; `-` is the standard output |
@@ -52,7 +53,7 @@ printf '1\tChildren\t_\t_\t_\t_\t2\tnsubj\t_\t_\n2\tplayed\t_\t_\t_\t_\t0\troot\
 
 ```
 1	Children	child	NOUN	_	Number=Plur	2	nsubj	_	_
-2	played	play	VERB	_	Tense=Past|VerbForm=Part|Voice=Pass	0	root	_	_
+2	played	play	VERB	_	Mood=Ind|Number=Plur|Person=3|Tense=Past|VerbForm=Fin	0	root	_	_
 ```
 
 ## Output formats { #formats }
@@ -88,17 +89,17 @@ echo "It's Bush's dog." | enmorph -f conllu
 
 ### tsv
 
-The word, lemma, part of speech, features and probability of the analysis separated by tabs, without a header; a blank line separates sentences. The probability is the share of the analysis among the analyses of the word, as [`analyze`](analyzer.md#analyze) gives it, and for a word of a multiword token its share among the analyses that fit the token: `n't` is only the negation, `do` of `don't` only an auxiliary.
+The word, lemma, part of speech, features and probability of the analysis separated by tabs, without a header; a blank line separates sentences. The probability is the share of the analysis in the sentence, as [`analyze_sentence`](analyzer.md#analyze_sentence) gives it; for a word of a multiword token it is a share among the analyses that fit the token: `n't` is only the negation, `do` of `don't` only an auxiliary. With `--no-context` it is the share among the analyses of the word, as [`analyze`](analyzer.md#analyze) gives it.
 
 ``` bash
 echo "They don't know." | enmorph -f tsv
 ```
 
 ```
-They	they	PRON	Case=Nom|Number=Plur|Person=3|PronType=Prs	0.9939930420347902
-do	do	AUX	Mood=Ind|Number=Sing|Person=1|Tense=Pres|VerbForm=Fin	0.27623586306467046
+They	they	PRON	Case=Nom|Number=Plur|Person=3|PronType=Prs	0.9999999999561675
+do	do	AUX	Mood=Ind|Number=Plur|Person=3|Tense=Pres|VerbForm=Fin	0.9994443467204632
 n't	not	PART	Polarity=Neg	1
-know	know	VERB	VerbForm=Inf	0.704181
+know	know	VERB	VerbForm=Inf	0.9999996138734731
 .	.	PUNCT	_	1
 ```
 
