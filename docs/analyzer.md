@@ -25,7 +25,7 @@ Exceptions:
 === "Result"
 
     ```
-    Analysis(word='children', lemma='child', pos='NOUN', feats={'Number': 'Plur'}, prob=0.965857, source='dictionary')
+    Analysis(word='children', lemma='child', pos='NOUN', feats={'Number': 'Plur'}, prob=0.987016, source='dictionary')
     ```
 
 ## Parameters { #parameters }
@@ -73,7 +73,7 @@ Exceptions:
 === "Result"
 
     ```
-    [('walk', 'VERB', 0.79), ('walk', 'NOUN', 0.202), ('Walks', 'PROPN', 0.008)]
+    [('walk', 'VERB', 0.796), ('walk', 'NOUN', 0.203), ('Walks', 'PROPN', 0.001)]
     [('Qzxw', 'PROPN', 'rule')]
     [('glorpy', 'ADJ', 'guess')]
     []
@@ -267,7 +267,7 @@ Exceptions:
 
 ## Dictionary { #dictionary }
 
-The dictionary of the package is built from the English [Wiktionary](https://en.wiktionary.org) of October 2026: 1.06 million word forms of 769 thousand lexemes. Determiners, pronouns, prepositions, conjunctions and auxiliaries come from a table after the treebank [UD English EWT](https://github.com/UniversalDependencies/UD_English-EWT), whose conventions the lemmas and features follow ([Word analysis](analysis.md#ud)). The probabilities of analyses come from the training part of UD English EWT; word forms it does not have get equal shares, but a British or American spelling takes the counts of the other spelling, and for a form of several verbs that the treebank has in other forms the shares follow the frequency of the verbs. The rules take their shares from the training parts of UD English EWT and [UD English GUM](https://github.com/UniversalDependencies/UD_English-GUM). A small model of [unknown words](analysis.md#guess) learned from the lowercase words of the dictionary and the unknown words of the training part of UD English EWT. The context model of [`analyze_sentence`](#analyze_sentence) and [`annotate`](#annotate) learned from the training parts of UD English EWT and of the genres of UD English GUM with open texts. The dictionary is distributed under the [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) license.
+The dictionary of the package is built from the English [Wiktionary](https://en.wiktionary.org) of October 2026: 1.06 million word forms of 769 thousand lexemes. Determiners, pronouns, prepositions, conjunctions and auxiliaries come from a table after the treebank [UD English EWT](https://github.com/UniversalDependencies/UD_English-EWT), whose conventions the lemmas and features follow ([Word analysis](analysis.md#ud)). The probabilities of analyses come from the training part of UD English EWT; word forms it does not have get equal shares, but a British or American spelling takes the counts of the other spelling, for a form of several verbs that the treebank has in other forms the shares follow the frequency of the verbs, and an archaic analysis gives way to the words in use. The rules take their shares from the training parts of UD English EWT and [UD English GUM](https://github.com/UniversalDependencies/UD_English-GUM). A small model of [unknown words](analysis.md#guess) learned from the lowercase words of the dictionary and the unknown words of the training part of UD English EWT. The context model of [`analyze_sentence`](#analyze_sentence) and [`annotate`](#annotate) learned from the training parts of UD English EWT and of the genres of UD English GUM with open texts. The dictionary is distributed under the [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) license.
 
 The property `dictionary_info` describes the dictionary of the analyzer: the source and its snapshot with its SHA-256, the license, the release of Universal Dependencies and the treebanks of the probabilities with their licenses, for a dictionary with a model of [unknown words](analysis.md#guess) the snapshot and the number of the dictionary words it learned from and the training part of the treebank of its weights with its SHA-256 (`paradigms`), for a dictionary with a context model the release and the treebanks of its training with their licenses (`context`), the number of word forms and the checksum of the file. Every access returns a new dict; its type for type checkers is `enmorph.DictionaryInfo`, of `paradigms` - `enmorph.ParadigmsInfo`, of `context` - `enmorph.ContextInfo`.
 

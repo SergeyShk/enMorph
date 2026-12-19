@@ -45,9 +45,9 @@ If the part of speech of a word depends on context, the word has all of them: `t
 
 ## Order of analyses { #order }
 
-Analyses go from the most probable to the least. `prob` is the share of an analysis among the analyses of the word, by how often the training part of UD English EWT has it. For a word the treebank has not seen, the shares are equal and the order is a guess by the ending of the word and the most common features; a British or American spelling gets the shares of the other spelling instead (`colour` those of `color`), and a form of several verbs that the treebank has seen in other forms gets shares by the frequency of the verbs. In [`analyze_sentence`](analyzer.md#analyze_sentence) `prob` is the share in the context of the sentence.
+Analyses go from the most probable to the least. `prob` is the share of an analysis among the analyses of the word, by how often the training part of UD English EWT has it. For a word the treebank has not seen, the shares are equal and the order is a guess by the ending of the word and the most common features; a British or American spelling gets the shares of the other spelling instead (`colour` those of `color`), and a form of several verbs that the treebank has seen in other forms gets shares by the frequency of the verbs, and an archaic analysis that the treebank has not seen gives way to the words in use (`bee` is first the insect, not an old form of `be`). In [`analyze_sentence`](analyzer.md#analyze_sentence) `prob` is the share in the context of the sentence.
 
-The case of the word changes the order: the analyses of a word with a capital or in capitals are weighed by the case of their lemmas, so `May` is first the month and `US` the country, and the word also gets a proper name with a small share if the dictionary has none (`Department`). A word with a capital or in capitals that the dictionary does not have is first a proper name. A rule may outweigh the dictionary: the analyses of the dictionary for `Sept.` stay with the probability 0, and an ordinal or a decade in digits (`4th`, `1990s`) has only the analyses of the rules.
+The case of the word changes the order: the analyses are weighed by the case of their lemmas, so `apple` is first the fruit and `Apple` the company, `May` is first the month and `US` the country, and a word with a capital or in capitals also gets a proper name with a small share if the dictionary has none (`Department`). A word with a capital or in capitals that the dictionary does not have is first a proper name, as is a lowercase word with a capital inside (`wikiHow`), and a code of letters and digits (`x33907`, `32A`) is a noun or a name. A rule may outweigh the dictionary: the analyses of the dictionary for `Sept.` stay with the probability 0, and an ordinal or a decade in digits (`4th`, `1990s`) has only the analyses of the rules.
 
 === "Code"
 
@@ -65,9 +65,10 @@ The case of the word changes the order: the analyses of a word with a capital or
 
 ## Unknown words { #guess }
 
-A lowercase word that neither the dictionary nor the rules know gets guessed analyses, with `source` equal to `"guess"`:
+A word that neither the dictionary nor the rules know gets guessed analyses, with `source` equal to `"guess"`, if it is in lower case or its part before a hyphen is:
 
 - a word with a hyphen is analyzed by its last part of an open class or a numeral: `post-lockdowns` is a form of `post-lockdown`; a word whose last part is a participle is first of all an adjective, then a form of a verb: `covid-related` is the adjective `covid-related` and the participle of `covid-relate`, `money-saving` is an adjective too, but after `co`, `de` and `re` it stays a verb (`re-zoomed`);
+- a word with a hyphen whose last part is a name is first an adjective, then a name (`anti-American`), and one whose last part is a decade in digits is a noun (`mid-1980s`);
 - any other word is analyzed by the forms and inflection of the dictionary words with the same endings, which a model that reads the letters of the word chooses among: it learned from the words of the dictionary how a word of every part of speech and inflection ends, and prefers the features that the unknown words of the treebank have more often: `glorpiest` is the superlative of `glorpy`, `blorfed` the past of `blorf`.
 
 A guessed word has its forms, guessed too: `forms()` and `inflect()` work as for a word of the dictionary, with the forms in use of the table it was guessed by, without archaic or nonstandard forms and other spellings of the same features. `is_known` stays false for it. A word that no ending of the dictionary fits, such as `qzxw`, has no analyses, and a word with a capital or in capitals is a name of the rules ([order](#order)).
