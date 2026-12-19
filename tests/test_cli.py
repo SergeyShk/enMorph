@@ -33,7 +33,7 @@ def test_lemmas():
 
 def test_formats(tmp_path):
     path = tmp_path / "text.txt"
-    path.write_text(TEXT, encoding="utf-8")
+    path.write_text(TEXT, encoding="utf-8", newline="")
     tsv = run("--format", "tsv", str(path)).stdout.splitlines()
     assert [line.split("\t")[:3] for line in tsv[1:3]] == [
         ["do", "do", "AUX"],
@@ -65,7 +65,7 @@ def test_command_as_annotate(tmp_path):
         + "\n\nLet's go.\n"
     )
     path = tmp_path / "text.txt"
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="")
     document = Analyzer().annotate(Segmenter("en").segment(text))
     assert run("-f", "conllu", str(path)).stdout == document.to_conllu()
     lemmas = run(str(path)).stdout.split()
