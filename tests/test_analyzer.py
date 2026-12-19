@@ -863,6 +863,12 @@ def test_an_analysis_of_a_rule_is_its_only_form(morph):
         ("ring", "VERB", {"VerbForm": "Part", "Tense": "Past"}, "rung"),
         ("consist", "VERB", {"Tense": "Past"}, "consisted"),
         ("clothes", "NOUN", {"Number": "Plur"}, "clothes"),
+        ("bear", "VERB", {"Tense": "Past"}, "bore"),
+        ("spit", "VERB", {"Tense": "Past"}, "spat"),
+        ("bless", "VERB", {"Tense": "Past"}, "blessed"),
+        ("media", "NOUN", {"Number": "Plur"}, "media"),
+        ("thousand", "NOUN", {"Number": "Plur"}, "thousands"),
+        ("can", "VERB", {"Person": "3"}, "cans"),
     ],
 )
 def test_inflect(morph, word, pos, feats, form):
@@ -892,7 +898,13 @@ def test_contractions_and_misspellings_are_variants(morph):
 
 @pytest.mark.parametrize(
     ("lemma", "form"),
-    [("beautiful", "beautifuller"), ("excellent", "excellenter"), ("important", "importanter")],
+    [
+        ("beautiful", "beautifuller"),
+        ("excellent", "excellenter"),
+        ("important", "importanter"),
+        ("special", "specialer"),
+        ("dangerous", "dangerouser"),
+    ],
 )
 def test_old_forms_alone_are_no_forms_of_a_word_in_use(morph, lemma, form):
     analysis = first(morph, lemma, "ADJ")
@@ -1050,10 +1062,10 @@ def test_own_words(morph):
 
 def test_own_words_of_a_pair_or_several_parts_of_speech():
     # A pair as a list, as JSON gives it, and two parts of speech of the sample
-    own = Analyzer(words={"glog": ["blog", "VERB"], "zround": ("round", "ADJ,NOUN")})
+    own = Analyzer(words={"glog": ["blog", "VERB"], "zcold": ("cold", "ADJ,NOUN")})
     assert own.analyze("glogs")[0].lemma == "glog"
-    assert {analysis.pos for analysis in own.analyze("zround")} == {"ADJ", "NOUN"}
-    assert own.analyze("zrounder")[0].feats == {"Degree": "Cmp"}
+    assert {analysis.pos for analysis in own.analyze("zcold")} == {"ADJ", "NOUN"}
+    assert own.analyze("zcolder")[0].feats == {"Degree": "Cmp"}
     # An empty part of speech is none
     own = Analyzer(words={"zqship": ("situationship", "")})
     assert own.analyze("zqships")[0].lemma == "zqship"
