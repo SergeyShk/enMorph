@@ -1,6 +1,6 @@
 """
 Check of the installed package before publishing: analysis, lemmas, inflection, unknown and own
-words, pickle, the dictionary, the analysis of a document and the enmorph command
+words, pickle, the dictionary, the analysis in context and of a document and the enmorph command
 
 Run as `python scripts/smoke.py [version]`; from the `scripts` directory the package is the installed
 one, not the sources of the repository.
@@ -32,6 +32,14 @@ guess = morph.analyze("glorpiest")[0]
 assert (guess.lemma, guess.source, guess.inflect(Degree="Cmp")) == ("glorpy", "guess", "glorpier")
 own = Analyzer(words={"doomspend": ("spend", "VERB")}).analyze("doomspent")[0]
 assert pickle.loads(pickle.dumps(own)).inflect(VerbForm="Ger") == "doomspending"
+# The context model chooses by the words around
+assert morph.dictionary_info["context"]["ud_release"], morph.dictionary_info
+for words, pos in [
+    (["Please", "book", "a", "room"], "VERB"),
+    (["The", "book", "is", "here"], "NOUN"),
+]:
+    sentence = morph.analyze_sentence(words)
+    assert sentence[1][0].pos == pos, (words, sentence[1])
 
 
 class Word:

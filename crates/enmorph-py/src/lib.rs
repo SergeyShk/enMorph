@@ -151,7 +151,8 @@ type AnalysisState = (
 ///     feats (dict[str, str]): The Universal Dependencies features
 ///     prob (float): Share of the analysis among the analyses of the word, by the counts of
 ///         treebanks; for a word they did not see equal, unless they saw the word in another
-///         spelling or the verbs of the form in other forms
+///         spelling or the verbs of the form in other forms. In analyze_sentence, the share in
+///         the context of the sentence
 ///     source (str): Where the analysis comes from: "dictionary", "rule" for a rule by the shape
 ///         of the token, or "guess" for a guessed lowercase word that the dictionary does not have
 ///
@@ -829,13 +830,14 @@ impl Analyzer {
     /// Description:
     ///     The source of the dictionary and its snapshot with its SHA-256, the license, the release
     ///     of Universal Dependencies and the treebanks of the counts of analyses with their
-    ///     licenses, as far as the dictionary describes them; for a dictionary with a paradigm
+    ///     licenses, as far as the dictionary describes them; for a dictionary with a context
+    ///     model, the release and the treebanks it learned from; for a dictionary with a paradigm
     ///     model, the snapshot of the dictionary, the treebanks and the number of the words it
     ///     learned from; and always the number of word forms and the checksum of the file
     ///
     /// Returns:
-    ///     dict: The keys source, snapshot, sha256, license, ud_release, treebanks, paradigms,
-    ///     word_forms and checksum; every access returns a new dict
+    ///     dict: The keys source, snapshot, sha256, license, ud_release, treebanks, context,
+    ///     paradigms, word_forms and checksum; every access returns a new dict
     ///
     /// Example:
     ///     >>> from enmorph import Analyzer
@@ -851,6 +853,25 @@ impl Analyzer {
             .call_method1(intern!(py, "loads"), (self.dictionary.meta(),));
         // Only values of the types that the description promises are given
         let text = |value: &Bound<'_, PyAny>| value.is_instance_of::<PyString>();
+        // The release and the treebanks with their licenses of the counts or of the context model
+        let sources = |info: &Bound<'py, PyDict>, from: &Bound<'py, PyAny>| -> PyResult<()> {
+            let Ok(from) = from.cast::<PyDict>() else {
+                return Ok(());
+            };
+            if let Some(release) = from.get_item("release")?
+                && text(&release)
+            {
+                info.set_item("ud_release", release)?;
+            }
+            if let Some(treebanks) = from.get_item("treebanks")?
+                && let Ok(treebanks) = treebanks.cast::<PyDict>()
+                && (treebanks.iter()).all(|(name, license)| text(&name) && text(&license))
+            {
+                info.set_item("treebanks", treebanks)?;
+            }
+            Ok(())
+        };
+        let context = PyDict::new(py);
         if let Ok(meta) = &meta
             && let Ok(meta) = meta.cast::<PyDict>()
         {
@@ -861,21 +882,15 @@ impl Analyzer {
                     info.set_item(key, value)?;
                 }
             }
-            if let Some(counts) = meta.get_item("counts")?
-                && let Ok(counts) = counts.cast::<PyDict>()
-            {
-                if let Some(release) = counts.get_item("release")?
-                    && text(&release)
-                {
-                    info.set_item("ud_release", release)?;
-                }
-                if let Some(treebanks) = counts.get_item("treebanks")?
-                    && let Ok(treebanks) = treebanks.cast::<PyDict>()
-                    && (treebanks.iter()).all(|(name, license)| text(&name) && text(&license))
-                {
-                    info.set_item("treebanks", treebanks)?;
-                }
+            if let Some(counts) = meta.get_item("counts")? {
+                sources(&info, &counts)?;
             }
+            if let Some(model) = meta.get_item("context")? {
+                sources(&context, &model)?;
+            }
+        }
+        if self.dictionary.has_context() {
+            info.set_item("context", context)?;
         }
         // The snapshot of the dictionary and the training parts of the treebanks the paradigm model
         // learned from, and the number of its words
@@ -1064,30 +1079,87 @@ impl Analyzer {
         Ok(result)
     }
 
+    /// Analyses of the words of a sentence in context
+    ///
+    /// Description:
+    ///     The analyses of analyze ordered by the context model: by the probability of their
+    ///     part of speech and features in this sentence, so the first is the one the model chose by
+    ///     the words around. Analyses that differ only in the lemma ("dog" and "Dog") share that
+    ///     probability by their probabilities in analyze and keep their order. The words are those
+    ///     of one sentence in order, each analyzed on its own ("do" and "n't", as anySeg gives
+    ///     "don't"); the first word with a letter or a digit starts the sentence, where a capital
+    ///     says nothing of the case of the lemma ("The", "May"). A sentence longer than 256 words
+    ///     is analyzed by parts of about 256. The analysis goes without the GIL
+    ///
+    /// Arguments:
+    ///     words (Iterable[str]): The words of the sentence
+    ///
+    /// Returns:
+    ///     list[list[Analysis]]: The analyses of every word
+    ///
+    /// Raises:
+    ///     TypeError: If a string or bytes are given instead of a collection of words, or a word is
+    ///         not a string
+    ///     ValueError: If the dictionary has no context model
+    ///
+    /// Example:
+    ///     >>> from enmorph import Analyzer
+    ///     >>> sentence = Analyzer().analyze_sentence(["I", "can", "fish"])
+    ///     >>> [(analyses[0].lemma, analyses[0].pos) for analyses in sentence]
+    ///     [('I', 'PRON'), ('can', 'AUX'), ('fish', 'VERB')]
+    fn analyze_sentence<'py>(
+        slf: &Bound<'py, Self>,
+        words: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let (py, this, handle) = (slf.py(), slf.get(), Analyzer::handle(slf));
+        let mut words = Words::new(words)?;
+        let mut texts = Vec::new();
+        // An iterator of C code runs no Python code that would see Ctrl+C
+        while words.next_chunk()? {
+            texts.append(&mut words.texts);
+            py.check_signals()?;
+        }
+        drop(words);
+        let sentence = (py.detach(|| this.dictionary.analyze_sentence(&texts)))
+            .map_err(|err| PyValueError::new_err(err.to_string()))?;
+        let result = PyList::empty(py);
+        for analyses in sentence {
+            let list = PyList::new(py, this.convert(py, &handle, analyses)?)?;
+            // SAFETY: as in analyze_many, a list of analyses refers to no tracked object
+            unsafe { pyo3::ffi::PyObject_GC_UnTrack(list.as_ptr().cast()) };
+            result.append(list)?;
+        }
+        Ok(result)
+    }
+
     /// Analysis of a document of the anySeg segmenter
     ///
     /// Description:
     ///     Fills the columns lemma, upos and feats of the words of the document with the most
-    ///     probable analysis of every word and returns the document. The first word with a letter
-    ///     or a digit starts its sentence: a capital there says nothing of the case of the lemma
-    ///     ("The", "May"). The words of a multiword token are analyzed by the token: "do" of
-    ///     "don't" is an auxiliary, "'s" after a pronoun is a verb, after "let" the pronoun "us"
-    ///     and after a noun a possessive, and "that" of "that's" is a pronoun. A word without
-    ///     analyses gets its lower case as the lemma and the part of speech X; the earlier values
-    ///     of the columns are replaced. The document is an anyseg.Document or an object with the
-    ///     same column("form"), multiword_tokens (a token has words, a word has index), sentences
-    ///     (a sentence has words) and set_columns; without sentences the document is one
-    ///     sentence. The analysis goes without the GIL
+    ///     probable analysis of every word in the context of its sentence, as analyze_sentence
+    ///     chooses it, and returns the document; with context=False the analyses are ordered as
+    ///     analyze orders them. The first word with a letter or a digit starts its sentence: a
+    ///     capital there says nothing of the case of the lemma ("The", "May"). The words of a
+    ///     multiword token are analyzed by the token: "do" of "don't" is an auxiliary, "'s" after a
+    ///     pronoun is a verb, after "let" the pronoun "us" and after a noun a possessive, and
+    ///     "that" of "that's" is a pronoun. A word without analyses gets its lower case as the
+    ///     lemma and the part of speech X; the earlier values of the columns are replaced. The
+    ///     document is an anyseg.Document or an object with the same column("form"),
+    ///     multiword_tokens (a token has words, a word has index), sentences (a sentence has words)
+    ///     and set_columns; without sentences the document is one sentence. The analysis goes
+    ///     without the GIL
     ///
     /// Arguments:
     ///     document (anyseg.Document): The document
+    ///     context (bool): Choose the analyses by the context model; True by default
     ///
     /// Returns:
     ///     anyseg.Document: The same document, filled
     ///
     /// Raises:
     ///     ValueError: If the words of the multiword tokens or the first words of the sentences
-    ///         are not words of the document in order
+    ///         are not words of the document in order, or the analysis is in context and the
+    ///         dictionary has no context model
     ///     TypeError: If the object is not a document, a form is not a string, or the index of a
     ///         word is not an integer
     ///
@@ -1097,11 +1169,18 @@ impl Analyzer {
     ///     >>> document = Analyzer().annotate(Segmenter("en").segment("That's Bush's dog."))
     ///     >>> [(word.form, word.lemma, word.upos) for word in document.words]
     ///     [('That', 'that', 'PRON'), ("'s", 'be', 'AUX'), ('Bush', 'Bush', 'PROPN'), ("'s", "'s", 'PART'), ('dog', 'dog', 'NOUN'), ('.', '.', 'PUNCT')]
+    #[pyo3(signature = (document, *, context = true))]
     fn annotate<'py>(
         &self,
         py: Python<'py>,
         document: &Bound<'py, PyAny>,
+        context: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
+        if context && !self.dictionary.has_context() {
+            return Err(PyValueError::new_err(
+                "the dictionary has no context model: annotate with context=False",
+            ));
+        }
         let column = document_attribute(document, intern!(py, "column"))?;
         let set_columns = document_attribute(document, intern!(py, "set_columns"))?;
         let mut words = Words::new(&column.call1(("form",))?)?;
@@ -1136,7 +1215,7 @@ impl Analyzer {
         }
         bounds.push(tokens.len());
         bounds.dedup();
-        let columns = self.columns(py, &forms, &tokens, &bounds)?;
+        let columns = self.columns(py, &forms, &tokens, &bounds, context)?;
         set_columns.call((), Some(&columns))?;
         Ok(document.clone())
     }
@@ -1217,6 +1296,7 @@ impl Analyzer {
         forms: &[String],
         tokens: &[Range<usize>],
         bounds: &[usize],
+        context: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
         // A part of speech, features and a lemma are one string object for all their words, and
         // the columns are filled by chunks: a large document takes much less memory
@@ -1235,13 +1315,18 @@ impl Analyzer {
             let group = &bounds[sentence..=last];
             sentence = last;
             py.detach(|| {
-                for range in group.windows(2) {
-                    let part: Vec<&[String]> = (tokens[range[0]..range[1]].iter())
-                        .map(|words| &forms[words.clone()])
-                        .collect();
-                    self.dictionary.sentence_fields(&part, &mut fields);
-                }
-            });
+                let parts: Vec<Vec<&[String]>> = (group.windows(2))
+                    .map(|range| {
+                        (tokens[range[0]..range[1]].iter())
+                            .map(|words| &forms[words.clone()])
+                            .collect()
+                    })
+                    .collect();
+                let sentences: Vec<&[&[String]]> = parts.iter().map(Vec::as_slice).collect();
+                self.dictionary
+                    .sentences_fields(&sentences, context, &mut fields)
+            })
+            .map_err(|err| PyValueError::new_err(err.to_string()))?;
             for field in fields.drain(..) {
                 let mut string = |text| {
                     (strings.entry(text))

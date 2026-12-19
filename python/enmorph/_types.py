@@ -9,6 +9,13 @@
 from typing import Required, TypedDict
 
 
+class ContextInfo(TypedDict, total=False):
+    """Data of the training of the context model of a dictionary"""
+
+    ud_release: str
+    treebanks: dict[str, str]
+
+
 class ParadigmsInfo(TypedDict, total=False):
     """Data of the training of the paradigm model of a dictionary"""
 
@@ -27,6 +34,7 @@ class DictionaryInfo(TypedDict, total=False):
     license: str
     ud_release: str
     treebanks: dict[str, str]
+    context: ContextInfo
     paradigms: ParadigmsInfo
     word_forms: Required[int]
     checksum: Required[int]

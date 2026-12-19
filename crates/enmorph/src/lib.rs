@@ -41,7 +41,7 @@ pub use anyseg;
 #[cfg(feature = "build")]
 #[cfg_attr(docsrs, doc(cfg(feature = "build")))]
 pub use builder::Builder;
-pub use dictionary::{Analysis, Dictionary, Entry, Sample, Source};
+pub use dictionary::{Analysis, Dictionary, Entry, SENTENCE_CHUNK, Sample, Source};
 #[doc(hidden)]
 pub use dictionary::{Fields, GuessCandidate};
 pub use error::Error;

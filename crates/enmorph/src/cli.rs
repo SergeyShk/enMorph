@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use anyseg::{ConlluWriter, Document, Segmenter, Span, read_conllu};
 
-use crate::dictionary::{one_line, set_fields, with_tokens};
+use crate::dictionary::{SENTENCE_GROUP, one_line, set_fields};
 use crate::{Analysis, Dictionary, Sample};
 
 const HELP: &str = "\
@@ -20,8 +20,8 @@ Usage: enmorph [options] [file ...]
 
 Files are read one after another; without files and in place of \"-\" the standard input is
 read, in UTF-8. The result goes to the standard output or to the file of -o. Every word gets
-its most probable analysis; the first word of a sentence and the words of a multiword token
-(don't, it's) are analyzed by their place.
+its most probable analysis in the context of its sentence; the first word of a sentence and the
+words of a multiword token (don't, it's) are analyzed by their place.
 
 Options:
   -f, --format FORMAT      output format:
@@ -40,6 +40,8 @@ Options:
                              tokens - a token per line, a blank line between sentences; a token
                              gets its words from the segmenter (don't is do and n't)
                              conllu - CoNLL-U: LEMMA, UPOS and FEATS are filled
+      --no-context         order the analyses of a word by the dictionary, without the context
+                           model
   -d, --dictionary FILE    enMorph dictionary file (default: the dictionary of the package)
   -w, --words FILE         own words: per line a word and its sample (a word of the dictionary in
                            the same form) separated by a tab, and the part of speech if the
@@ -117,6 +119,7 @@ enum Command {
     Run {
         format: Format,
         input: Input,
+        context: bool,
         dictionary: Option<PathBuf>,
         words: Vec<PathBuf>,
         output: Option<PathBuf>,
@@ -128,7 +131,7 @@ fn parse(args: Vec<OsString>) -> Result<Command, String> {
     let (mut format, mut input, mut dictionary, mut output) =
         (Format::Lemmas, Input::Text, None, None);
     let (mut words, mut files) = (Vec::new(), Vec::new());
-    let mut options = true;
+    let (mut options, mut context) = (true, true);
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let bytes = arg.as_encoded_bytes();
@@ -179,6 +182,7 @@ fn parse(args: Vec<OsString>) -> Result<Command, String> {
                     other => return Err(unknown("input", other, "text, tokens, conllu")),
                 }
             }
+            "--no-context" if inline.is_none() => context = false,
             "-d" | "--dictionary" => dictionary = Some(PathBuf::from(value()?)),
             "-w" | "--words" => words.push(PathBuf::from(value()?)),
             "-o" | "--output" => {
@@ -192,6 +196,7 @@ fn parse(args: Vec<OsString>) -> Result<Command, String> {
     Ok(Command::Run {
         format,
         input,
+        context,
         dictionary,
         words,
         output,
@@ -221,15 +226,16 @@ fn execute(
 ) -> u8 {
     // A message to stderr: if it is closed too, there is no one to tell
     let mut report = |message: String| drop(writeln!(stderr, "enmorph: {message}"));
-    let (format, input, dictionary, words, output_path, files) = match parse(args) {
+    let (format, input, context, dictionary, words, output_path, files) = match parse(args) {
         Ok(Command::Run {
             format,
             input,
+            context,
             dictionary,
             words,
             output,
             files,
-        }) => (format, input, dictionary, words, output, files),
+        }) => (format, input, context, dictionary, words, output, files),
         Ok(Command::Help | Command::Version) if closed => {
             report("the standard output is closed".to_owned());
             return 1;
@@ -251,7 +257,7 @@ fn execute(
     };
     let dictionary_path = dictionary.as_deref().or(default);
     // A dictionary given by the user may come from anywhere: its automata are checked
-    let loaded = load(dictionary_path, dictionary.is_some());
+    let loaded = load(dictionary_path, dictionary.is_some(), context);
     let dictionary = match loaded.and_then(|dictionary| add_words(dictionary, &words)) {
         Ok(dictionary) => dictionary,
         Err(message) => {
@@ -323,6 +329,7 @@ fn execute(
         segmenter: &segmenter,
         format,
         input,
+        context,
         output: &output,
         conllu: ConlluWriter::new(),
         paragraphs: 0,
@@ -334,7 +341,8 @@ fn execute(
         first_line: 0,
         next_line: 0,
         out: String::new(),
-        analyses: Vec::new(),
+        group: Vec::new(),
+        group_start: 0,
         report: &mut report,
         name: String::new(),
         wrong: false,
@@ -395,9 +403,10 @@ fn write_error(err: &io::Error, report: &mut impl FnMut(String)) -> u8 {
 }
 
 /// The dictionary of the file `path`, verified with `verify`; without a path, the dictionary of the
-/// crate `enmorph-dict-en`
-fn load(path: Option<&Path>, verify: bool) -> Result<Dictionary, String> {
-    match path {
+/// crate `enmorph-dict-en`. For the analysis in `context` its context model is read
+fn load(path: Option<&Path>, verify: bool, context: bool) -> Result<Dictionary, String> {
+    let name = path.map_or(String::new(), |path| format!("{}: ", path.display()));
+    let dictionary = match path {
         Some(path) => Dictionary::open(path)
             .and_then(|dictionary| {
                 if verify {
@@ -419,7 +428,16 @@ fn load(path: Option<&Path>, verify: bool) -> Result<Dictionary, String> {
         None => Dictionary::bundled().map_err(|err| err.to_string()),
         #[cfg(not(feature = "bundled"))]
         None => Err("no dictionary: give the dictionary file in --dictionary".into()),
+    }?;
+    if context && let Err(err) = dictionary.analyze_sentence(&["", ""]) {
+        return Err(match err {
+            crate::Error::Context(_) => {
+                format!("{name}the dictionary has no context model: run with --no-context")
+            }
+            err => format!("{name}{err}"),
+        });
     }
+    Ok(dictionary)
 }
 
 /// The dictionary with the own words of the files `paths`: per line a word, its sample and, if
@@ -833,6 +851,8 @@ struct Writer<'a, 'o> {
     segmenter: &'a Segmenter,
     format: Format,
     input: Input,
+    /// The analyses are ordered by the context model
+    context: bool,
     output: &'a Output<'o>,
     conllu: ConlluWriter,
     /// The number of paragraphs written: a blank line goes before the next one in the format
@@ -853,7 +873,10 @@ struct Writer<'a, 'o> {
     /// The output of a sentence, kept between the pieces: a block of its own for each would not be
     /// given back
     out: String,
-    analyses: Vec<Vec<Analysis>>,
+    /// The analyses of the words of the sentences of a document from the sentence `group_start`
+    /// for JSON Lines, `SENTENCE_GROUP` at a time
+    group: Vec<Vec<Vec<Analysis>>>,
+    group_start: usize,
     /// Messages of the errors and the name of the file read for them; a wrong sentence of CoNLL-U
     /// was found in the file
     report: &'a mut dyn FnMut(String),
@@ -1140,8 +1163,9 @@ impl Writer<'_, '_> {
         // JSON Lines gives all analyses of the words, not their fields
         let fields = match self.format {
             Format::Jsonl => Vec::new(),
-            _ => dictionary.document_fields(&document),
+            _ => (dictionary.document_fields(&document, self.context)).map_err(io::Error::other)?,
         };
+        self.group.clear();
         if self.format == Format::Conllu {
             set_fields(&mut document, &fields).map_err(io::Error::other)?;
             // CoNLL-U goes back with its comments, multiword token lines and empty nodes
@@ -1187,7 +1211,7 @@ impl Writer<'_, '_> {
                         }
                         self.out.push('\n');
                     }
-                    Format::Jsonl => self.json_sentence(&document, sentence, text),
+                    Format::Jsonl => self.json_sentence(&document, sentence, text)?,
                     Format::Conllu => {
                         if cut && sentence + 1 == count {
                             self.conllu.cut_paragraph();
@@ -1204,8 +1228,19 @@ impl Writer<'_, '_> {
 
     /// A sentence in JSON Lines: its text (not for tokens, which have none) or `text`, and every
     /// word with all its analyses, in the order of the analysis of a document
-    fn json_sentence(&mut self, document: &Document, sentence: usize, text: Option<&str>) {
+    fn json_sentence(
+        &mut self,
+        document: &Document,
+        sentence: usize,
+        text: Option<&str>,
+    ) -> Result<(), Failure> {
         let dictionary = self.dictionary;
+        if !(self.group_start..self.group_start + self.group.len()).contains(&sentence) {
+            let end = document.sentence_count().min(sentence + SENTENCE_GROUP);
+            self.group = (dictionary.document_analyses(document, sentence..end, self.context))
+                .map_err(io::Error::other)?;
+            self.group_start = sentence;
+        }
         self.out.push('{');
         if self.input != Input::Tokens {
             self.out.push_str("\"text\": ");
@@ -1217,28 +1252,25 @@ impl Writer<'_, '_> {
             self.out.push_str(", ");
         }
         self.out.push_str("\"words\": [");
-        let (out, analyses) = (&mut self.out, &mut self.analyses);
-        with_tokens(document, sentence, |tokens| {
-            analyses.clear();
-            dictionary.sentence_analyses(tokens, analyses);
-            let forms = tokens.iter().flat_map(|words| words.iter());
-            for (number, (form, analyses)) in forms.zip(analyses.iter()).enumerate() {
-                if number > 0 {
-                    out.push_str(", ");
-                }
-                out.push_str("{\"word\": ");
-                json_string(out, form);
-                out.push_str(", \"analyses\": [");
-                for (index, analysis) in analyses.iter().enumerate() {
-                    if index > 0 {
-                        out.push_str(", ");
-                    }
-                    json_analysis(out, dictionary, analysis);
-                }
-                out.push_str("]}");
+        let analyses = &self.group[sentence - self.group_start];
+        let words = document.sentence(sentence).words;
+        for (number, (word, analyses)) in words.zip(analyses).enumerate() {
+            if number > 0 {
+                self.out.push_str(", ");
             }
-        });
+            self.out.push_str("{\"word\": ");
+            json_string(&mut self.out, document.form(word));
+            self.out.push_str(", \"analyses\": [");
+            for (index, analysis) in analyses.iter().enumerate() {
+                if index > 0 {
+                    self.out.push_str(", ");
+                }
+                json_analysis(&mut self.out, dictionary, analysis);
+            }
+            self.out.push_str("]}");
+        }
         self.out.push_str("]}\n");
+        Ok(())
     }
 }
 
@@ -1419,6 +1451,16 @@ mod tests {
         document.to_conllu()
     }
 
+    /// `whole` without the context model, for texts too long for it in a build for debugging
+    fn whole_without_context(text: &str) -> String {
+        let mut document = Segmenter::new("en").unwrap().segment(text);
+        Dictionary::bundled()
+            .unwrap()
+            .annotate_without_context(&mut document)
+            .unwrap();
+        document.to_conllu()
+    }
+
     /// A file of the temporary directory with a name of this process
     fn temporary(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("enmorph-cli-{}-{name}", std::process::id()))
@@ -1451,28 +1493,31 @@ mod tests {
             assert_eq!(output(&["-f", "conllu"], text), whole(text), "{text:?}");
         }
         // Paragraphs in pieces of the stream
-        let text = (0..6_000)
+        let text = (0..400)
             .map(|number| format!("Paragraph {number}. Don't\n\n"))
             .collect::<String>();
-        assert!(text.len() > 1 << 17);
+        assert!(text.len() > 8 * INPUT_BUFFER);
         assert_eq!(output(&["-f", "conllu"], &text), whole(&text));
         // A long text without blank lines in pieces, in one paragraph, and the cut of a sentence
         // longer than a piece
         let sentence = output(&[], "The cat eats the fruit.");
         assert_eq!(sentence, "the cat eat the fruit .\n");
+        let text = "The cat eats the fruit. ".repeat(200);
+        assert_eq!(output(&["-f", "conllu"], &text), whole(&text));
+        assert_eq!(output(&[], &text), sentence.repeat(200));
         let count = 12_000;
         for text in [
             "The cat eats the fruit.\n".repeat(count),
             "The cat eats\nthe fruit.\r".repeat(count),
             "The cat eats the fruit. ".repeat(count),
         ] {
-            let conllu = output(&["-f", "conllu"], &text);
+            let conllu = output(&["-f", "conllu", "--no-context"], &text);
             assert_eq!(conllu.matches("# newpar").count(), 1);
-            assert_eq!(conllu, whole(&text));
-            assert_eq!(output(&[], &text), sentence.repeat(count));
+            assert_eq!(conllu, whole_without_context(&text));
+            assert_eq!(output(&["--no-context"], &text), sentence.repeat(count));
         }
         let long = "cat, ".repeat(60_000);
-        let conllu = output(&["-f", "conllu"], &long);
+        let conllu = output(&["-f", "conllu", "--no-context"], &long);
         let words = |conllu: &str| -> Vec<String> {
             (conllu.lines())
                 .filter(|line| !line.is_empty() && !line.starts_with('#'))
@@ -1485,13 +1530,13 @@ mod tests {
                 })
                 .collect()
         };
-        assert!(words(&conllu) == words(&whole(&long)));
+        assert!(words(&conllu) == words(&whole_without_context(&long)));
         let documents = read_conllu(&conllu).unwrap();
         assert_eq!(documents.len(), 1);
         assert_eq!(documents[0].text(), long.trim_end());
         // A line without spaces longer than a piece of the input is cut at a character
         let word = "é".repeat(3 * INPUT_BUFFER);
-        assert_eq!(output(&[], &word).trim_end(), word);
+        assert_eq!(output(&["--no-context"], &word).trim_end(), word);
     }
 
     #[test]
@@ -1521,20 +1566,27 @@ mod tests {
         );
         assert!(tsv.ends_with("\t1\n\n"), "{tsv}");
         // The probability of a word chosen by its token is its share among the analyses that fit
-        let probability = |line: usize| {
+        let probability = |tsv: &str, line: usize| {
             let line = tsv.lines().nth(line).unwrap();
             line.rsplit_once('\t').unwrap().1.parse::<f64>().unwrap()
         };
-        assert!(probability(1) > 0.8 && probability(1) < 1.0, "{tsv}");
+        assert!(
+            probability(&tsv, 1) > 0.8 && probability(&tsv, 1) < 1.0,
+            "{tsv}"
+        );
+        let plain = output(&["-f", "tsv", "--no-context"], "It's mine.");
+        assert!(
+            probability(&plain, 1) > 0.8 && probability(&plain, 1) < 1.0,
+            "{plain}"
+        );
         let jsonl = output(&["-f", "jsonl"], "Don't.\n\nqzxw\n");
         let lines: Vec<&str> = jsonl.lines().collect();
         assert_eq!(lines.len(), 2);
         assert!(
             lines[0].starts_with(
                 "{\"text\": \"Don't.\", \"words\": [{\"word\": \"Do\", \"analyses\": [{\"word\": \
-                 \"do\", \"lemma\": \"do\", \"pos\": \"AUX\", \"feats\": {\"Mood\": \"Ind\", \
-                 \"Number\": \"Sing\", \"Person\": \"1\", \"Tense\": \"Pres\", \"VerbForm\": \
-                 \"Fin\"}, \"prob\": "
+                 \"do\", \"lemma\": \"do\", \"pos\": \"AUX\", \"feats\": {\"Mood\": \"Imp\", \
+                 \"VerbForm\": \"Fin\"}, \"prob\": "
             ),
             "{jsonl}"
         );
@@ -1635,7 +1687,10 @@ mod tests {
         assert_eq!(lemmas.lines().count(), last);
         // A list without blank lines is closed in sentences of a fixed number of tokens
         let size = INPUT_BUFFER / 8;
-        let list = output(&["-i", "tokens"], &"sea\n".repeat(2 * size + 1));
+        let list = output(
+            &["-i", "tokens", "--no-context"],
+            &"sea\n".repeat(2 * size + 1),
+        );
         let sentence = vec!["sea"; size].join(" ") + "\n";
         assert_eq!(list, format!("{sentence}{sentence}sea\n"));
     }
@@ -1649,47 +1704,47 @@ mod tests {
         assert_eq!(
             conllu,
             "# newdoc id = d1\n# text = Don't go\n1-2\tDon't\t_\t_\t_\t_\t_\t_\t_\t_\n\
-             1\tDo\tdo\tAUX\tVBP\tMood=Ind|Number=Sing|Person=1|Tense=Pres|VerbForm=Fin\t3\taux\t_\t_\n\
+             1\tDo\tdo\tAUX\tVBP\tMood=Imp|VerbForm=Fin\t3\taux\t_\t_\n\
              2\tn't\tnot\tPART\t_\tPolarity=Neg\t3\tadvmod\t_\t_\n\
              3\tgo\tgo\tVERB\t_\tVerbForm=Inf\t0\troot\t_\tSpaceAfter=No\n\n"
         );
         assert_eq!(output(&["-i", "conllu"], input), "do not go\n");
         // A wrong line in a later piece: its number in the file
-        let sentence = "1\tsea\t_\t_\t_\t_\t_\t_\t_\t_\n\n";
+        let sentence = "1\ttime\t_\t_\t_\t_\t_\t_\t_\t_\n\n";
         let mut many = sentence.repeat(INPUT_BUFFER);
-        many.push_str("1\tsea\n");
+        many.push_str("1\ttime\n");
         let (code, out, err) = command(&["-i", "conllu"], many.as_bytes());
         assert_eq!(code, 1);
-        assert_eq!(out, "sea\n".repeat(INPUT_BUFFER) + "\n");
+        assert_eq!(out, "time\n".repeat(INPUT_BUFFER) + "\n");
         let line = 2 * INPUT_BUFFER + 1;
         assert!(err.contains(&format!("-: line {line}: ")), "{err}");
         // The sentences of the piece before the wrong one are written
-        let few = sentence.repeat(2) + "1\tsea\n" + sentence;
+        let few = sentence.repeat(2) + "1\ttime\n" + sentence;
         let (code, out, err) = command(&["-i", "conllu"], few.as_bytes());
-        assert_eq!((code, out.as_str()), (1, "sea\nsea\nsea\n"));
+        assert_eq!((code, out.as_str()), (1, "time\ntime\ntime\n"));
         assert!(err.contains("-: line 5: "), "{err}");
-        let wrong_text = format!("{sentence}# text = seas\n{sentence}");
+        let wrong_text = format!("{sentence}# text = times\n{sentence}");
         let (code, out, err) = command(&["-i", "conllu"], wrong_text.as_bytes());
-        assert_eq!((code, out.as_str()), (1, "sea\nsea\n"));
+        assert_eq!((code, out.as_str()), (1, "time\ntime\n"));
         assert!(err.contains("-: line 3: "), "{err}");
         // A wrong sentence is written as it is in CoNLL-U and empty without word lines in the
         // other formats, and the file goes on
-        let wrong = "# sent_id = 2\n1\tsea\n\n";
+        let wrong = "# sent_id = 2\n1\ttime\n\n";
         let input = format!("{sentence}{wrong}{sentence}{wrong}{sentence}");
         let (code, out, err) = command(&["-i", "conllu"], input.as_bytes());
-        assert_eq!((code, out.as_str()), (1, "sea\n\nsea\n\nsea\n"));
+        assert_eq!((code, out.as_str()), (1, "time\n\ntime\n\ntime\n"));
         let messages = "enmorph: -: line 4: expected 10 tab-separated columns, got 2\n\
                         enmorph: -: line 9: expected 10 tab-separated columns, got 2\n";
         assert_eq!(err, messages);
         // A sentence whose text does not match its words, before a wrong line: both are found
-        let mismatch = format!("{sentence}# text = seas\n{sentence}{wrong}{sentence}");
+        let mismatch = format!("{sentence}# text = times\n{sentence}{wrong}{sentence}");
         let (code, out, err) = command(&["-i", "conllu"], mismatch.as_bytes());
-        assert_eq!((code, out.as_str()), (1, "sea\nsea\n\nsea\n"));
+        assert_eq!((code, out.as_str()), (1, "time\ntime\n\ntime\n"));
         let places: Vec<String> = (err.lines())
             .map(|line| line.splitn(4, ": ").take(3).collect::<Vec<_>>().join(": "))
             .collect();
         assert_eq!(places, ["enmorph: -: line 3", "enmorph: -: line 7"]);
-        let analyzed = "1\tsea\tsea\tNOUN\t_\tNumber=Sing\t_\t_\t_\t_\n\n";
+        let analyzed = "1\ttime\ttime\tNOUN\t_\tNumber=Sing\t_\t_\t_\t_\n\n";
         let (code, out, err) = command(&["-i", "conllu", "-f", "conllu"], input.as_bytes());
         assert_eq!(code, 1);
         assert_eq!(out, format!("{analyzed}{wrong}{analyzed}{wrong}{analyzed}"));
@@ -1809,6 +1864,7 @@ mod tests {
                 "-w",
                 "a.tsv",
                 "--words=b.tsv",
+                "--no-context",
                 "-o",
                 "-",
                 "--",
@@ -1824,6 +1880,7 @@ mod tests {
             Ok(Command::Run {
                 format: Format::Tsv,
                 input: Input::Tokens,
+                context: false,
                 dictionary: Some(PathBuf::from("en.dict")),
                 words: vec![PathBuf::from("a.tsv"), PathBuf::from("b.tsv")],
                 output: None,
@@ -1941,6 +1998,27 @@ mod tests {
             ),
             "{err}"
         );
+        // A dictionary without the context model analyzes only without context
+        let plain = temporary("plain.dict");
+        std::fs::write(
+            &plain,
+            crate::dictionary::context_tests::dictionary_bytes(None),
+        )
+        .unwrap();
+        let (code, out, err) = command(&["-d", plain.to_str().unwrap()], b"that came");
+        assert_eq!((code, out.as_str()), (1, ""));
+        assert!(
+            err.ends_with(
+                "plain.dict: the dictionary has no context model: run with --no-context\n"
+            ),
+            "{err}"
+        );
+        let args = ["-d", plain.to_str().unwrap(), "--no-context"];
+        assert_eq!(
+            command(&args, b"that came"),
+            (0, "that come\n".into(), String::new())
+        );
+        std::fs::remove_file(&plain).unwrap();
         let dictionary = temporary("en.dict");
         std::fs::write(&dictionary, enmorph_dict_en::DICTIONARY).unwrap();
         // The output file is created anew, but not over an input or the dictionary
@@ -2217,7 +2295,7 @@ mod tests {
             }
         }
         let (code, err) = run_with(
-            &[],
+            &["--no-context"],
             &mut "Tell me\n".repeat(100_000).as_bytes(),
             &mut Closed,
         );

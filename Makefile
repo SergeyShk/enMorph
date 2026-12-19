@@ -10,6 +10,7 @@ EXPORT_STAMP := $(EXPORT_PATH)/.exported
 UD_PATH := target/ud
 UD_STAMP := $(UD_PATH)/.exported
 PARADIGMS := data/en-paradigms.bin
+CONTEXT := data/en-context.bin
 
 help: ## Show the list of commands
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "%-20s %s\n", $$1, $$2}'
@@ -41,8 +42,8 @@ $(UD_STAMP): $(SCRIPTS_PATH)/export_ud.py $(SCRIPTS_PATH)/conventions.py | deps
 	uv run python $(SCRIPTS_PATH)/export_ud.py $(UD_PATH)
 	touch $@
 
-$(DICTIONARY): $(EXPORT_STAMP) $(UD_STAMP) $(PARADIGMS) $(wildcard crates/enmorph/src/*.rs crates/enmorph/src/dictionary/*.rs crates/enmorph-build/src/*.rs)
-	cargo run --release --locked -p enmorph-build -- $(EXPORT_PATH) $(UD_PATH) $(DICTIONARY) $(PARADIGMS)
+$(DICTIONARY): $(EXPORT_STAMP) $(UD_STAMP) $(PARADIGMS) $(CONTEXT) $(wildcard crates/enmorph/src/*.rs crates/enmorph/src/dictionary/*.rs crates/enmorph-build/src/*.rs)
+	cargo run --release --locked -p enmorph-build -- $(EXPORT_PATH) $(UD_PATH) $(DICTIONARY) $(PARADIGMS) $(CONTEXT)
 
 lock: uv ## Update the lock files to the latest versions of the dependencies
 	uv lock --upgrade

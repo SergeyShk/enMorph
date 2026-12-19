@@ -70,6 +70,8 @@ pub struct Builder {
     tag_frequencies: HashMap<(String, String), u32>,
     /// Weights of the paradigm model; empty without a model
     paradigm_model: Vec<u8>,
+    /// Weights of the context model; empty without a model
+    context: Vec<u8>,
 }
 
 /// Place of an analysis in the list of its word form
@@ -379,6 +381,19 @@ impl Builder {
         crate::dictionary::paradigm_sources(weights)
     }
 
+    /// Sets the weights of the context model, a file of `scripts/train_context.py`, that chooses
+    /// the analysis of a word by its sentence
+    pub fn context(&mut self, weights: Vec<u8>) -> Result<&mut Self, Error> {
+        crate::dictionary::ContextModel::parse(&weights)?;
+        self.context = weights;
+        Ok(self)
+    }
+
+    /// The data a context model was trained on, a JSON object of `scripts/train_context.py`
+    pub fn context_sources(weights: &[u8]) -> Result<String, Error> {
+        crate::dictionary::context_sources(weights)
+    }
+
     fn form(
         &mut self,
         lemma: &str,
@@ -534,6 +549,7 @@ impl Builder {
             guess_records,
             tag_weights,
             paradigm_model: self.paradigm_model.clone(),
+            context: self.context.clone(),
         }))
     }
 

@@ -37,6 +37,9 @@ impl Matrix {
 
 /// Rows of a tile of `Tiled`
 const TILE: usize = 16;
+/// Whether the products of the model fuse their additions without a check of the processor:
+/// arm64 always has a fused multiply-add, a build for x86-64 may have it
+pub(super) const FUSED: bool = cfg!(any(target_arch = "aarch64", target_feature = "fma"));
 /// Vectors that a tile multiplies at once: `Tiled::apply_all` keeps this many sums
 pub(super) const BATCH: usize = 4;
 const _: () = assert!(BATCH == 4);
@@ -394,6 +397,82 @@ pub(super) fn read<'a>(
     Ok(Entries { map: entries, what })
 }
 
+/// A layer of a BiLSTM over the inputs of at most `BATCH` sentences, `n × d` each, the longest
+/// first: the output of a token is the states of the forward and the backward direction in a row.
+/// Both directions go in one loop: their chains are independent, and the processor runs them at
+/// once. On every step the recurrent matrix of a direction multiplies the states of all the
+/// sentences, read once for them; the states of a sentence are those of it alone to the last bit
+#[inline(always)]
+pub(super) fn bilstm<const FMA: bool>(
+    layer: &[Lstm; 2],
+    inputs: &[Vec<f32>],
+    d: usize,
+) -> Vec<Vec<f32>> {
+    let hidden = d / 2;
+    let lens: Vec<usize> = inputs.iter().map(|input| input.len() / d).collect();
+    debug_assert!(inputs.len() <= BATCH && lens.is_sorted_by(|a, b| a >= b));
+    let mut outputs: Vec<Vec<f32>> = lens.iter().map(|&n| vec![0.0f32; n * d]).collect();
+    // The input part of all gates for all tokens at once
+    let mut gates_input = Vec::with_capacity(inputs.len());
+    for (input, &n) in inputs.iter().zip(&lens) {
+        let mut gates = [(); 2].map(|()| vec![0.0f32; n * 4 * hidden]);
+        for (cell, gates) in layer.iter().zip(&mut gates) {
+            cell.input.apply_all::<FMA>(input, &cell.bias, gates);
+        }
+        gates_input.push(gates);
+    }
+    // The states and the gates of the sentences in a row
+    let count = inputs.len();
+    let mut states = [(); 2].map(|()| (vec![0.0f32; count * hidden], vec![0.0f32; count * hidden]));
+    let mut gates = [(); 2].map(|()| vec![0.0f32; count * 4 * hidden]);
+    let mut columns = vec![[0.0f32; BATCH]; hidden];
+    for step in 0..lens.first().copied().unwrap_or(0) {
+        // The sentences that have this step: the longer ones, the first
+        let active = lens.iter().take_while(|&&n| n > step).count();
+        for direction in 0..2 {
+            let (h, c) = &mut states[direction];
+            let gates = &mut gates[direction][..active * 4 * hidden];
+            for (s, gates) in gates.chunks_exact_mut(4 * hidden).enumerate() {
+                let t = if direction == 0 {
+                    step
+                } else {
+                    lens[s] - 1 - step
+                };
+                gates.copy_from_slice(
+                    &gates_input[s][direction][t * 4 * hidden..(t + 1) * 4 * hidden],
+                );
+            }
+            let cell = &layer[direction].hidden;
+            if active == 1 {
+                cell.apply_add::<FMA>(&h[..hidden], gates);
+            } else {
+                // The states by columns: a column holds a number of the state of every sentence
+                for (col, values) in columns.iter_mut().enumerate() {
+                    for (b, value) in values.iter_mut().enumerate().take(active) {
+                        *value = h[b * hidden + col];
+                    }
+                }
+                cell.batch::<FMA, true>(&columns, active, &[], gates);
+            }
+            for (s, gates) in gates.chunks_exact_mut(4 * hidden).enumerate() {
+                let t = if direction == 0 {
+                    step
+                } else {
+                    lens[s] - 1 - step
+                };
+                let (h, c) = (
+                    &mut h[s * hidden..(s + 1) * hidden],
+                    &mut c[s * hidden..(s + 1) * hidden],
+                );
+                cell_step(gates, h, c);
+                outputs[s][t * d + direction * hidden..t * d + (direction + 1) * hidden]
+                    .copy_from_slice(h);
+            }
+        }
+    }
+    outputs
+}
+
 /// A step of an LSTM cell: the new states `h` and `c` by the sums of its gates i, f, g, o; every
 /// loop goes over an array without branches
 #[inline(always)]
@@ -476,19 +555,23 @@ pub(crate) mod tests {
                 data: vec![0.0; 4 * cols],
             })
         };
-        let cell = Lstm {
+        let cell = || Lstm {
             input: zeros(2),
             hidden: zeros(1),
             bias: bias.clone(),
         };
-        let mut gates: Vec<f32> = (0..3).flat_map(|_| bias.iter().copied()).collect();
-        let state = lstm::<false>(&cell, &mut gates);
+        let output = bilstm::<FUSED>(&[cell(), cell()], &[vec![0.0; 6]], 2).remove(0);
         let (i, f, g, o) = (sigmoid(0.5), sigmoid(-0.3), 0.8f32.tanh(), sigmoid(0.2));
+        let mut states = Vec::new();
         let mut c = 0.0;
         for _ in 0..3 {
             c = f * c + i * g;
+            states.push(o * c.tanh());
         }
-        assert!((state[0] - o * c.tanh()).abs() < 1e-6);
+        for t in 0..3 {
+            assert!((output[t * 2] - states[t]).abs() < 1e-6);
+            assert!((output[t * 2 + 1] - states[2 - t]).abs() < 1e-6);
+        }
     }
 
     #[test]
@@ -523,6 +606,87 @@ pub(crate) mod tests {
         let mut added: Vec<f32> = (0..BATCH).flat_map(|_| bias.iter().copied()).collect();
         tiled.batch::<FMA, true>(&columns, BATCH, &[], &mut added);
         assert_eq!(added, out[..BATCH * rows]);
+    }
+
+    #[test]
+    fn sentences_together_as_alone() {
+        sentences_together_as_alone_with::<false>();
+        sentences_together_as_alone_with::<true>();
+    }
+
+    fn sentences_together_as_alone_with<const FMA: bool>() {
+        // A hidden state of 10: 40 rows of gates, three tiles. Four sentences, the longest first
+        let (hidden, d) = (10, 20);
+        let mut seed = 1u32;
+        let mut random = |count: usize| -> Vec<f32> {
+            (0..count)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 8) as f32 / (1 << 24) as f32 - 0.5
+                })
+                .collect()
+        };
+        let mut cell = || Lstm {
+            input: Tiled::new(&Matrix {
+                rows: 4 * hidden,
+                cols: d,
+                data: random(4 * hidden * d),
+            }),
+            hidden: Tiled::new(&Matrix {
+                rows: 4 * hidden,
+                cols: hidden,
+                data: random(4 * hidden * hidden),
+            }),
+            bias: random(4 * hidden),
+        };
+        let layer = [cell(), cell()];
+        let inputs: Vec<Vec<f32>> = [7, 5, 2, 1].map(|n| random(n * d)).into();
+        let together = bilstm::<FMA>(&layer, &inputs, d);
+        for (input, output) in inputs.iter().zip(together) {
+            let alone = bilstm::<FMA>(&layer, std::slice::from_ref(input), d);
+            assert_eq!(alone[0], output);
+        }
+    }
+
+    #[test]
+    fn lstm_as_the_forward_direction() {
+        // The state of one direction after the last input is the forward half of the output of
+        // the BiLSTM at the last token, to the last bit
+        let (hidden, d, n) = (10, 20, 6);
+        let mut seed = 7u32;
+        let mut random = |count: usize| -> Vec<f32> {
+            (0..count)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 8) as f32 / (1 << 24) as f32 - 0.5
+                })
+                .collect()
+        };
+        let mut cell = || Lstm {
+            input: Tiled::new(&Matrix {
+                rows: 4 * hidden,
+                cols: d,
+                data: random(4 * hidden * d),
+            }),
+            hidden: Tiled::new(&Matrix {
+                rows: 4 * hidden,
+                cols: hidden,
+                data: random(4 * hidden * hidden),
+            }),
+            bias: random(4 * hidden),
+        };
+        let layer = [cell(), cell()];
+        let input = random(n * d);
+        let mut gates = vec![0.0; n * 4 * hidden];
+        layer[0]
+            .input
+            .apply_all::<false>(&input, &layer[0].bias, &mut gates);
+        let state = lstm::<false>(&layer[0], &mut gates);
+        let output = bilstm::<false>(&layer, std::slice::from_ref(&input), 2 * hidden).remove(0);
+        assert_eq!(
+            state,
+            output[(n - 1) * 2 * hidden..(n - 1) * 2 * hidden + hidden]
+        );
     }
 
     #[test]

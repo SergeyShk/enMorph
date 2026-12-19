@@ -10,9 +10,11 @@ Fast English morphological analyzer written in Rust, the core of the
   by the case of their lemmas: `May` is the month first.
 - The forms of the lexeme of an analysis and the form with given features: `geese` in the singular is `goose`, `walk`
   in the past `walked`.
+- The analyses of the words of a sentence ordered by a context model, a small BiLSTM of the dictionary: `book` of
+  `Please book a room` is a verb, of `The book is here` a noun.
 - The dictionary is mapped into memory or read from the data of the program without copies.
 - Documents of the [anySeg](https://crates.io/crates/anyseg) segmenter get the lemma, the part of speech and the
-  features of every word in one call, the words of a contraction analyzed by their token.
+  features of every word in context in one call, the words of a contraction analyzed by their token.
 
 ## Installation
 
@@ -45,6 +47,8 @@ fn main() -> Result<(), enmorph::Error> {
     assert_eq!(goose.word, "goose");
     let forms: Vec<String> = dictionary.forms(geese).into_iter().map(|form| form.word).collect();
     assert_eq!(forms[..2], ["goose", "geese"]);
+    let sentence = dictionary.analyze_sentence(&["Please", "book", "a", "room"])?;
+    assert_eq!(dictionary.ud_tag(sentence[1][0].ud).unwrap().pos(), "VERB");
     Ok(())
 }
 ```

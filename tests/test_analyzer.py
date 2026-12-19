@@ -382,13 +382,13 @@ def test_lemmatize(morph):
 
 
 @pytest.mark.parametrize("words", ["walk", b"walk", bytearray(b"walk"), 7, None])
-@pytest.mark.parametrize("method", ["analyze_many", "lemmatize"])
+@pytest.mark.parametrize("method", ["analyze_many", "lemmatize", "analyze_sentence"])
 def test_collections_of_words(morph, method, words):
     with pytest.raises(TypeError, match="collection of words"):
         getattr(morph, method)(words)
 
 
-@pytest.mark.parametrize("method", ["analyze_many", "lemmatize"])
+@pytest.mark.parametrize("method", ["analyze_many", "lemmatize", "analyze_sentence"])
 def test_words_must_be_strings(morph, method):
     with pytest.raises(TypeError, match="item 1 is int"):
         getattr(morph, method)(["walk", 7])
@@ -402,7 +402,7 @@ def test_words_must_be_strings(morph, method):
         getattr(morph, method)(words())
 
 
-@pytest.mark.parametrize("method", ["analyze_many", "lemmatize"])
+@pytest.mark.parametrize("method", ["analyze_many", "lemmatize", "analyze_sentence"])
 def test_an_ended_input_is_not_asked_again(morph, method):
     class Words:
         calls = 0
@@ -429,9 +429,9 @@ def test_analyses_are_not_tracked_by_the_garbage_collector(morph):
         pickle.loads(pickle.dumps(morph.analyze("walk")[0])),
     ]
     assert not any(gc.is_tracked(analysis) for analysis in analyses)
-    # Nor are the lists of analyze_many, which hold only analyses
-    result = morph.analyze_many(["cats", "qzxw"])
-    assert gc.is_tracked(result) and not any(gc.is_tracked(analyses) for analyses in result)
+    # Nor are the lists of analyze_many and analyze_sentence, which hold only analyses
+    for result in morph.analyze_many(["cats", "qzxw"]), morph.analyze_sentence(["cats", "qzxw"]):
+        assert gc.is_tracked(result) and not any(gc.is_tracked(analyses) for analyses in result)
 
 
 @pytest.mark.parametrize("word", [7, None, b"walk", ["walk"]])
@@ -529,6 +529,7 @@ def test_dictionary_description(morph):
         "license",
         "ud_release",
         "treebanks",
+        "context",
         "paradigms",
         "word_forms",
         "checksum",
@@ -545,6 +546,10 @@ def test_dictionary_description(morph):
     assert list(paradigms["treebanks"]) == ["en_ewt-ud-train.conllu"]
     assert len(paradigms["treebanks"]["en_ewt-ud-train.conllu"]) == 64
     assert 900_000 < paradigms["words"] < info["word_forms"]
+    # The context model learned from EWT and the open genres of GUM
+    assert info["context"]["ud_release"] == "r2.19"
+    assert list(info["context"]["treebanks"]) == ["UD_English-EWT", "UD_English-GUM"]
+    assert info["context"]["treebanks"]["UD_English-GUM"].startswith("CC BY 4.0")
     # A new dictionary every time
     info["source"] = "x"
     assert morph.dictionary_info["source"] == "Wiktionary"
@@ -564,12 +569,16 @@ def test_dictionary_description_of_another_builder(morph, tmp_path):
 
     meta = b'{"source": 1, "license": ["a"], "sha256": "x", "counts": {"release": 2, "treebanks": {"a": 1}}}'
     info = described(meta).dictionary_info
-    # The dictionary has a paradigm model: its data are those of the description
-    assert set(info) == {"sha256", "paradigms", "word_forms", "checksum"}
-    assert info["paradigms"] == {}
-    assert set(described(b"not json").dictionary_info) == {"paradigms", "word_forms", "checksum"}
+    # The dictionary has the models: their data are those of the description
+    assert set(info) == {"sha256", "context", "paradigms", "word_forms", "checksum"}
+    assert info["paradigms"] == info["context"] == {}
+    models = {"context", "paradigms", "word_forms", "checksum"}
+    assert set(described(b"not json").dictionary_info) == models
     meta = b'{"paradigms": {"snapshot": 1, "sha256": "x", "treebanks": {"a": 1}, "words": true}}'
     assert described(meta).dictionary_info["paradigms"] == {"sha256": "x"}
+    meta = b'{"context": {"release": "r", "treebanks": {"a": 1}}}'
+    assert described(meta).dictionary_info["context"] == {"ud_release": "r"}
+    assert described(b'{"context": []}').dictionary_info["context"] == {}
     assert described(b"[]").analyze("geese") == morph.analyze("geese")
 
 
@@ -758,15 +767,23 @@ def test_words_with_a_hyphen_are_guessed_by_their_last_part(morph):
     assert "retacheth" not in [form.word for form in morph.analyze("retach")[0].forms()]
 
 
-def test_a_dictionary_without_the_paradigm_model_guesses_by_endings(morph, tmp_path):
-    # The weights of the model are the last section of the file
-    data = morph.path.read_bytes()
-    at = 16
-    while (end := at + 8 + (int.from_bytes(data[at : at + 8], "little") + 7) // 8 * 8) < len(data):
+def without_section(data: bytes, number: int) -> bytes:
+    """A dictionary file with its section `number` empty: after the header of 16 bytes every
+    section is its length in 8 bytes and its data to a multiple of 8, the checksum is of them all"""
+    bounds, at = [], 16
+    while at < len(data):
+        end = at + 8 + (int.from_bytes(data[at : at + 8], "little") + 7) // 8 * 8
+        bounds.append((at, end))
         at = end
-    body = data[16:at] + bytes(8)
+    start, end = bounds[number]
+    body = data[16:start] + bytes(8) + data[end:]
+    return data[:12] + zlib.crc32(body).to_bytes(4, "little") + body
+
+
+def test_a_dictionary_without_the_paradigm_model_guesses_by_endings(morph, tmp_path):
+    # The weights of the paradigm model are the section before the last one
     path = tmp_path / "plain.dict"
-    path.write_bytes(data[:12] + zlib.crc32(body).to_bytes(4, "little") + body)
+    path.write_bytes(without_section(morph.path.read_bytes(), -2))
     plain = Analyzer(path, verify=True)
     assert "paradigms" not in plain.dictionary_info
     assert [(analysis.lemma, analysis.pos) for analysis in plain.analyze("blorfs")] == [
@@ -1155,3 +1172,107 @@ def test_pickle_keeps_own_words_of_a_file(morph, tmp_path):
 def test_wrong_own_words(words, error, message):
     with pytest.raises(error, match=message):
         Analyzer(words=words)
+
+
+def test_analyze_sentence(morph):
+    sentence = morph.analyze_sentence(["I", "can", "fish"])
+    assert [(analyses[0].lemma, analyses[0].pos) for analyses in sentence] == [
+        ("I", "PRON"),
+        ("can", "AUX"),
+        ("fish", "VERB"),
+    ]
+    # The analyses of analyze in the order of the model, with their shares in the sentence
+    for word, analyses in zip(["I", "can", "fish"], sentence, strict=True):
+        key = lambda analysis: (analysis.lemma, analysis.pos, sorted(analysis.feats.items()))  # noqa: E731
+        assert sorted(map(key, analyses)) == sorted(map(key, morph.analyze(word)))
+        assert abs(sum(analysis.prob for analysis in analyses) - 1) < 1e-9
+    # Analyses that differ only in the lemma share the probability of their tag by analyze
+    dog = morph.analyze_sentence(["dog"])[0]
+    alike = [
+        analysis
+        for analysis in dog
+        if (analysis.pos, analysis.feats) == (dog[0].pos, dog[0].feats)
+    ]
+    assert [analysis.lemma for analysis in alike][:2] == ["dog", "DOG"]
+    assert alike[0].prob > 0.9 > 0.1 > alike[1].prob
+    assert morph.analyze_sentence(iter(("fish",)))[0][0].pos in {"NOUN", "VERB"}
+    assert morph.analyze_sentence([]) == []
+    # The first word starts the sentence, a word without analyses has none
+    sentence = morph.analyze_sentence(['"', "May", "I", "go", "?"])
+    assert (sentence[1][0].lemma, sentence[1][0].pos) == ("may", "AUX")
+    assert morph.analyze_sentence(["qzxw", "is", "here"])[0] == []
+
+
+def test_analyze_sentence_by_the_words_around(morph):
+    # The same word gets another part of speech in another sentence
+    first = lambda words, at: morph.analyze_sentence(words)[at][0].pos  # noqa: E731
+    assert first(["I", "like", "fish"], 1) == "VERB"
+    assert first(["It", "looks", "like", "rain"], 2) == "ADP"
+    assert first(["The", "book", "is", "here"], 1) == "NOUN"
+    assert first(["Please", "book", "a", "room"], 1) == "VERB"
+
+
+def test_long_sentence_in_context(morph):
+    # A sentence longer than a part of the model: every word has its analyses
+    words = ["the", "cat", "sees", "the", "dog", "and"] * 100 + ["runs"]
+    sentence = morph.analyze_sentence(words)
+    assert len(sentence) == len(words)
+    assert [analyses[0].pos for analyses in sentence[:6]] == [
+        "DET",
+        "NOUN",
+        "VERB",
+        "DET",
+        "NOUN",
+        "CCONJ",
+    ]
+    assert sentence[-1][0].pos == "VERB"
+
+
+def test_model_as_trained(morph):
+    # Sentences of EWT dev with the probabilities of the quantized model of the training: the
+    # analyzer computes the input of the model and its layers as the training does. The model does
+    # not read `Abbr`
+    sentences: dict[int, dict[int, tuple[str, list]]] = {}
+    lines = (ROOT / "data" / "en-context-check.tsv").read_text(encoding="utf-8").splitlines()
+    for line in lines:
+        sentence, word, form, *fields = line.split("\t")
+        found = sentences.setdefault(int(sentence), {}).setdefault(int(word), (form, []))[1]
+        if fields:
+            pos, lemma, feats, source, prob = fields
+            found.append(((pos, lemma, feats, source), float(prob)))
+    assert len(sentences) >= 20
+    for words in sentences.values():
+        forms = [form for form, _ in words.values()]
+        analyses = morph.analyze_sentence(forms)
+        for (form, expected), found in zip(words.values(), analyses, strict=True):
+            tags = [
+                "|".join(f"{k}={v}" for k, v in sorted(a.feats.items()) if k != "Abbr") or "_"
+                for a in found
+            ]
+            given = sorted(
+                ((a.pos, a.lemma, tag, a.source), a.prob)
+                for a, tag in zip(found, tags, strict=True)
+            )
+            assert [key for key, _ in given] == [key for key, _ in sorted(expected)], form
+            for (_, prob), (_, wanted) in zip(given, sorted(expected), strict=True):
+                assert abs(prob - wanted) < 1e-4, form
+
+
+def test_a_dictionary_without_the_context_model(morph, tmp_path):
+    # The weights of the context model are the last section of the file
+    path = tmp_path / "plain.dict"
+    path.write_bytes(without_section(morph.path.read_bytes(), -1))
+    plain = Analyzer(path, verify=True)
+    assert "context" not in plain.dictionary_info
+    for words in [["I", "can", "fish"], []]:
+        with pytest.raises(ValueError, match="no context model"):
+            plain.analyze_sentence(words)
+    assert plain.analyze("fish") == morph.analyze("fish")
+
+
+def test_analyze_sentence_from_threads(morph):
+    words = ["They", "can", "fish", "here", "."]
+    expected = morph.analyze_sentence(words)
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(lambda _: morph.analyze_sentence(words), range(64)))
+    assert all(result == expected for result in results)
