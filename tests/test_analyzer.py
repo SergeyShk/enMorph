@@ -337,6 +337,12 @@ def test_shares_of_the_rules(morph):
         assert "rule" not in {a.source for a in morph.analyze(token)}, token
 
 
+def test_an_unseen_old_analysis_gives_way_to_another_word(morph):
+    # founded is no old participle of find, bee no old form of be
+    assert morph.lemmatize(["founded", "bee"]) == ["found", "bee"]
+    assert ("be", "VERB") in {(a.lemma, a.pos) for a in morph.analyze("bee")}
+
+
 def test_sources(morph):
     assert {a.source for a in morph.analyze("walks")} == {"dictionary"}
     assert {a.source for a in morph.analyze("Qzxw")} == {"rule"}

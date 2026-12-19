@@ -1,10 +1,10 @@
 //! Builder of the dictionary of enMorph: `enmorph-build <export directory> <counts directory>
-//! <dictionary file> [<paradigm model> [<context model>]]`. The export is `lexemes.tsv` (lemma, part of speech, form, features,
-//! `variant` for another spelling or a rare form, `old` for an old or nonstandard form or `_`, the
-//! place in the table of the source or `_`), `variants.tsv` (lemma, part of speech, the lemma of
-//! its spelling in another region, in lower case) and `meta.json`, written by
-//! `scripts/export_wiktionary.py`; the counts are `analyses.tsv`, `pos.tsv` and `sources.json`,
-//! written by `scripts/export_ud.py`; the paradigm model is a file of
+//! <dictionary file> [<paradigm model> [<context model>]]`. The export is `lexemes.tsv` (lemma,
+//! part of speech, form, features, `variant` for another spelling or a rare form, `old` for an old
+//! form, `nonstandard` for a nonstandard one or `_`, the place in the table of the source or `_`),
+//! `variants.tsv` (lemma, part of speech, the lemma of its spelling in another region, in lower
+//! case) and `meta.json`, written by `scripts/export_wiktionary.py`; the counts are `analyses.tsv`,
+//! `pos.tsv` and `sources.json`, written by `scripts/export_ud.py`; the paradigm model is a file of
 //! `scripts/train_paradigms.py` and the context model of `scripts/train_context.py`, `-` or none
 //! for a dictionary without it
 
@@ -259,8 +259,8 @@ fn build(
     let mut spellings = Spellings::read(&variants).map_err(|err| within(export, err))?;
     let lexemes = export.join("lexemes.tsv");
     let table = read(&lexemes)?;
-    // The rows of every form for its counts, a pair a row: a map of vectors takes much more
-    let mut forms: Vec<(&str, Row)> = Vec::new();
+    // The rows of every form for its counts, a tuple a row: a map of vectors takes much more
+    let mut forms: Vec<(&str, Row, bool)> = Vec::new();
     for (number, line) in table.lines().enumerate() {
         let at = |err| at_line(&lexemes, number, err);
         let fields: Vec<&str> = line.split('\t').collect();
@@ -278,12 +278,12 @@ fn build(
             "variant" => builder
                 .mark_variant(lemma, pos, form, plain(feats))
                 .map_err(at)?,
-            "old" => builder
+            "old" | "nonstandard" => builder
                 .mark_old(lemma, pos, form, plain(feats))
                 .map_err(at)?,
             _ => {
                 return Err(at(Error::Build(format!(
-                    "the kind is `variant`, `old` or `_`, not {kind:?}"
+                    "the kind is `variant`, `nonstandard`, `old` or `_`, not {kind:?}"
                 ))));
             }
         }
@@ -299,16 +299,18 @@ fn build(
         }
         let row = Row { lemma, pos, feats };
         spellings.add_form(form, row);
-        forms.push((form, row));
+        // Nonstandard lemmas are in use (`Daddy`), their forms of inflection are not
+        let old = kind == "old" || (kind == "nonstandard" && form != lemma.to_lowercase());
+        forms.push((form, row, old));
     }
     if forms.is_empty() {
         return Err(Error::Build(format!("{}: no rows", lexemes.display())));
     }
     // The rows of a form go together in the order of the table
-    forms.sort_by_key(|&(form, _)| form);
+    forms.sort_by_key(|&(form, ..)| form);
     for group in forms.chunk_by(|a, b| a.0 == b.0) {
         let form = group[0].0;
-        let rows: Vec<Row> = group.iter().map(|&(_, row)| row).collect();
+        let rows: Vec<Row> = group.iter().map(|&(_, row, _)| row).collect();
         for &row in &rows {
             let count = counts.count(form, row);
             if count > 0 {
@@ -321,7 +323,8 @@ fn build(
         if !counts.seen(form) {
             counts.borrow(form, &rows, &spellings);
         }
-        let ranked = counts.rank(form, &rows);
+        let old: Vec<bool> = group.iter().map(|&(.., old)| old).collect();
+        let ranked = counts.rank_in_use(form, &rows, &old);
         for (place, row) in ranked.rows.iter().enumerate() {
             let probability = ranked.probabilities.as_ref().map(|values| values[place]);
             builder.place(
