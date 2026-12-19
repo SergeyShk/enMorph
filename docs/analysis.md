@@ -1,6 +1,6 @@
 # Word analysis
 
-An analysis is an `Analysis` object returned by the `analyze` and `analyze_many` methods of the [analyzer](analyzer.md): the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features, the probability and the source of the analysis. Analyses are immutable; they can be compared (the probability takes no part in the comparison), put into sets and pickled. The methods `forms()` and `inflect()` give the forms of the lexeme of an analysis: see [Inflection](inflection.md).
+An analysis is an `Analysis` object returned by the `analyze`, `analyze_many` and `analyze_sentence` methods of the [analyzer](analyzer.md): the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features, the probability and the source of the analysis. Analyses are immutable; they can be compared (the probability takes no part in the comparison), put into sets and pickled. The methods `forms()` and `inflect()` give the forms of the lexeme of an analysis: see [Inflection](inflection.md).
 
 === "Code"
 
@@ -45,7 +45,7 @@ If the part of speech of a word depends on context, the word has all of them: `t
 
 ## Order of analyses { #order }
 
-Analyses go from the most probable to the least. `prob` is the share of an analysis among the analyses of the word, by how often the training part of UD English EWT has it. For a word the treebank has not seen, the shares are equal and the order is a guess by the ending of the word and the most common features; a British or American spelling gets the shares of the other spelling instead (`colour` those of `color`), and a form of several verbs that the treebank has seen in other forms gets shares by the frequency of the verbs.
+Analyses go from the most probable to the least. `prob` is the share of an analysis among the analyses of the word, by how often the training part of UD English EWT has it. For a word the treebank has not seen, the shares are equal and the order is a guess by the ending of the word and the most common features; a British or American spelling gets the shares of the other spelling instead (`colour` those of `color`), and a form of several verbs that the treebank has seen in other forms gets shares by the frequency of the verbs. In [`analyze_sentence`](analyzer.md#analyze_sentence) `prob` is the share in the context of the sentence.
 
 The case of the word changes the order: the analyses of a word with a capital or in capitals are weighed by the case of their lemmas, so `May` is first the month and `US` the country, and the word also gets a proper name with a small share if the dictionary has none (`Department`). A word with a capital or in capitals that the dictionary does not have is first a proper name. A rule may outweigh the dictionary: the analyses of the dictionary for `Sept.` stay with the probability 0, and an ordinal or a decade in digits (`4th`, `1990s`) has only the analyses of the rules.
 

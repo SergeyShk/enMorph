@@ -98,7 +98,7 @@ pub struct Analysis {
     pub ud: u16,
     /// Share of the analysis among the analyses of the word, by the counts of treebanks; for a word
     /// they did not see equal, unless they saw the word in another spelling or the verbs of the
-    /// form in other forms
+    /// form in other forms. In `analyze_sentence`, the share in the context of the sentence
     pub prob: f64,
     /// Where the analysis comes from
     pub source: Source,

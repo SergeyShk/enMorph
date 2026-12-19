@@ -151,7 +151,8 @@ type AnalysisState = (
 ///     feats (dict[str, str]): The Universal Dependencies features
 ///     prob (float): Share of the analysis among the analyses of the word, by the counts of
 ///         treebanks; for a word they did not see equal, unless they saw the word in another
-///         spelling or the verbs of the form in other forms
+///         spelling or the verbs of the form in other forms. In analyze_sentence, the share in
+///         the context of the sentence
 ///     source (str): Where the analysis comes from: "dictionary", "rule" for a rule by the shape
 ///         of the token, or "guess" for a guessed lowercase word that the dictionary does not have
 ///
@@ -1135,26 +1136,30 @@ impl Analyzer {
     ///
     /// Description:
     ///     Fills the columns lemma, upos and feats of the words of the document with the most
-    ///     probable analysis of every word and returns the document. The first word with a letter
-    ///     or a digit starts its sentence: a capital there says nothing of the case of the lemma
-    ///     ("The", "May"). The words of a multiword token are analyzed by the token: "do" of
-    ///     "don't" is an auxiliary, "'s" after a pronoun is a verb, after "let" the pronoun "us"
-    ///     and after a noun a possessive, and "that" of "that's" is a pronoun. A word without
-    ///     analyses gets its lower case as the lemma and the part of speech X; the earlier values
-    ///     of the columns are replaced. The document is an anyseg.Document or an object with the
-    ///     same column("form"), multiword_tokens (a token has words, a word has index), sentences
-    ///     (a sentence has words) and set_columns; without sentences the document is one
-    ///     sentence. The analysis goes without the GIL
+    ///     probable analysis of every word in the context of its sentence, as analyze_sentence
+    ///     chooses it, and returns the document; with context=False the analyses are ordered as
+    ///     analyze orders them. The first word with a letter or a digit starts its sentence: a
+    ///     capital there says nothing of the case of the lemma ("The", "May"). The words of a
+    ///     multiword token are analyzed by the token: "do" of "don't" is an auxiliary, "'s" after a
+    ///     pronoun is a verb, after "let" the pronoun "us" and after a noun a possessive, and
+    ///     "that" of "that's" is a pronoun. A word without analyses gets its lower case as the
+    ///     lemma and the part of speech X; the earlier values of the columns are replaced. The
+    ///     document is an anyseg.Document or an object with the same column("form"),
+    ///     multiword_tokens (a token has words, a word has index), sentences (a sentence has words)
+    ///     and set_columns; without sentences the document is one sentence. The analysis goes
+    ///     without the GIL
     ///
     /// Arguments:
     ///     document (anyseg.Document): The document
+    ///     context (bool): Choose the analyses by the context model; True by default
     ///
     /// Returns:
     ///     anyseg.Document: The same document, filled
     ///
     /// Raises:
     ///     ValueError: If the words of the multiword tokens or the first words of the sentences
-    ///         are not words of the document in order
+    ///         are not words of the document in order, or the analysis is in context and the
+    ///         dictionary has no context model
     ///     TypeError: If the object is not a document, a form is not a string, or the index of a
     ///         word is not an integer
     ///
