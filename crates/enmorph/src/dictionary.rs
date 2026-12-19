@@ -17,6 +17,9 @@ use crate::ud::{UdTag, UdTags};
 use once::BuildOnce;
 
 mod annotate;
+mod context;
+#[cfg(all(test, feature = "cli", feature = "bundled"))]
+pub(crate) use context::tests as context_tests;
 mod guess;
 mod once;
 mod own;
@@ -24,11 +27,13 @@ mod paradigm;
 mod weights;
 
 #[cfg(any(test, feature = "build"))]
+pub(crate) use context::{Model as ContextModel, sources as context_sources};
+#[cfg(any(test, feature = "build"))]
 pub(crate) use paradigm::{Model as ParadigmModel, sources as paradigm_sources};
 
-pub use annotate::Fields;
+pub use annotate::{Fields, SENTENCE_CHUNK};
 #[cfg(feature = "cli")]
-pub(crate) use annotate::{one_line, set_fields, with_tokens};
+pub(crate) use annotate::{SENTENCE_GROUP, one_line, set_fields};
 pub use guess::GuessCandidate;
 pub use own::Sample;
 
@@ -148,6 +153,8 @@ pub struct Dictionary {
     rules: Rules,
     /// The paradigm model, read on the first guess and shared by the copies
     paradigms: Arc<BuildOnce<Result<paradigm::Paradigms, String>>>,
+    /// The context model, read on the first analysis of a sentence and shared by the copies
+    context: Arc<BuildOnce<Result<context::Context, String>>>,
     /// Own words, shared by the copies until one adds others
     own_words: Arc<own::OwnWords>,
     /// The features of every UD tag in CoNLL-U, made on the first annotation and shared by the
@@ -237,6 +244,7 @@ impl Dictionary {
             table_offsets: Vec::new(),
             rules: Rules::default(),
             paradigms: Arc::default(),
+            context: Arc::default(),
             own_words: Arc::default(),
             feats: Arc::default(),
             layout,
@@ -282,6 +290,9 @@ impl Dictionary {
             }
         }
         self.paradigm_model()?;
+        if self.has_context() {
+            self.context()?;
+        }
         Ok(())
     }
 
@@ -809,6 +820,48 @@ impl Dictionary {
     #[doc(hidden)]
     pub fn has_paradigm_model(&self) -> bool {
         !self.layout.paradigm_model.is_empty()
+    }
+
+    /// Whether the dictionary has a context model for `analyze_sentence`
+    pub fn has_context(&self) -> bool {
+        !self.layout.context.is_empty()
+    }
+
+    /// The context model of the dictionary: read once for the dictionary and its copies, by one
+    /// thread when several need it at once
+    fn context(&self) -> Result<&context::Context, Error> {
+        let context = self.context.get_or_build(|| {
+            let bytes = &self.storage.bytes()[self.layout.context.clone()];
+            if bytes.is_empty() {
+                Err(
+                    "the dictionary has no context model: a sentence cannot be analyzed in context"
+                        .into(),
+                )
+            } else {
+                // The message without the prefix of `Error::Format`, which wraps it below
+                context::Model::parse(bytes)
+                    .map(|model| context::Context::new(model, &self.ud))
+                    .map_err(|err| match err {
+                        Error::Format(message) => message,
+                        err => err.to_string(),
+                    })
+            }
+        });
+        context.as_ref().map_err(|message| {
+            if self.has_context() {
+                Error::Format(message.clone())
+            } else {
+                Error::Context(message.clone())
+            }
+        })
+    }
+
+    /// Tags of the parts of speech and features of the dictionary that the dictionary of the
+    /// training of its context model had not: with them the model must be trained again
+    #[cfg(feature = "build")]
+    #[doc(hidden)]
+    pub fn context_gaps(&self) -> Result<Vec<String>, Error> {
+        Ok(self.context()?.gaps(&self.ud))
     }
 }
 

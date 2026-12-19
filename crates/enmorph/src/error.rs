@@ -14,6 +14,8 @@ pub enum Error {
     Word(String),
     /// A document of the anySeg segmenter does not take the analyses
     Document(String),
+    /// The dictionary has no context model for the analysis of a sentence
+    Context(String),
 }
 
 impl fmt::Display for Error {
@@ -22,7 +24,7 @@ impl fmt::Display for Error {
             Error::Io(err) => write!(f, "{err}"),
             Error::Format(msg) => write!(f, "wrong dictionary format: {msg}"),
             Error::Build(msg) => write!(f, "dictionary build error: {msg}"),
-            Error::Word(msg) | Error::Document(msg) => write!(f, "{msg}"),
+            Error::Word(msg) | Error::Document(msg) | Error::Context(msg) => write!(f, "{msg}"),
         }
     }
 }

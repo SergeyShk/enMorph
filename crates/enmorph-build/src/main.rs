@@ -1,11 +1,12 @@
 //! Builder of the dictionary of enMorph: `enmorph-build <export directory> <counts directory>
-//! <dictionary file> [<paradigm model>]`. The export is `lexemes.tsv` (lemma, part of speech, form, features,
+//! <dictionary file> [<paradigm model> [<context model>]]`. The export is `lexemes.tsv` (lemma, part of speech, form, features,
 //! `variant` for another spelling or a rare form, `old` for an old or nonstandard form or `_`, the
 //! place in the table of the source or `_`), `variants.tsv` (lemma, part of speech, the lemma of
 //! its spelling in another region, in lower case) and `meta.json`, written by
 //! `scripts/export_wiktionary.py`; the counts are `analyses.tsv`, `pos.tsv` and `sources.json`,
 //! written by `scripts/export_ud.py`; the paradigm model is a file of
-//! `scripts/train_paradigms.py`, `-` or none for a dictionary without it
+//! `scripts/train_paradigms.py` and the context model of `scripts/train_context.py`, `-` or none
+//! for a dictionary without it
 
 mod frequencies;
 
@@ -203,32 +204,48 @@ impl Json<'_> {
     }
 }
 
+/// The weights of a model and the data it was trained on, a JSON object that `sources` reads
+fn model(
+    path: &Path,
+    sources: fn(&[u8]) -> Result<String, Error>,
+) -> Result<(Vec<u8>, String), Error> {
+    let weights =
+        fs::read(path).map_err(|err| Error::Build(format!("{}: {err}", path.display())))?;
+    let sources = sources(&weights).map_err(|err| within(path, err))?;
+    if !json_object(&sources) {
+        return Err(within(
+            path,
+            Error::Build("the sources of the model are not an object of JSON".into()),
+        ));
+    }
+    Ok((weights, sources))
+}
+
 fn build(
     export: &Path,
     counts: &Path,
     output: &Path,
     paradigms: Option<&Path>,
+    context: Option<&Path>,
 ) -> Result<usize, Error> {
     let mut builder = Builder::new();
     let mut meta = joined(
         &read(&export.join("meta.json"))?,
         &read(&counts.join("sources.json"))?,
     )?;
+    // The description ends with the object of the counts that `joined` closed
+    meta.truncate(meta.len() - 1);
     if let Some(paradigms) = paradigms {
-        let weights = fs::read(paradigms)
-            .map_err(|err| Error::Build(format!("{}: {err}", paradigms.display())))?;
-        let sources = Builder::paradigm_sources(&weights).map_err(|err| within(paradigms, err))?;
-        if !json_object(&sources) {
-            return Err(within(
-                paradigms,
-                Error::Build("the sources of the model are not an object of JSON".into()),
-            ));
-        }
-        // The description ends with the object of the counts that `joined` closed
-        meta.truncate(meta.len() - 1);
-        meta.push_str(&format!(", \"paradigms\": {sources}}}"));
+        let (weights, sources) = model(paradigms, Builder::paradigm_sources)?;
+        meta.push_str(&format!(", \"paradigms\": {sources}"));
         (builder.paradigm_model(weights)).map_err(|err| within(paradigms, err))?;
     }
+    if let Some(context) = context {
+        let (weights, sources) = model(context, Builder::context_sources)?;
+        meta.push_str(&format!(", \"context\": {sources}"));
+        (builder.context(weights)).map_err(|err| within(context, err))?;
+    }
+    meta.push('}');
     builder.meta(meta);
     let mut counts = Counts::read(
         &read(&counts.join("analyses.tsv"))?,
@@ -321,6 +338,17 @@ fn build(
     drop((forms, counts, spellings));
     drop((table, variants));
     let bytes = builder.build()?;
+    if context.is_some() {
+        let gaps = enmorph::Dictionary::from_bytes(&bytes)?.context_gaps()?;
+        if !gaps.is_empty() {
+            return Err(Error::Build(format!(
+                "the context model was trained with a dictionary without the tags {}: build the \
+                 dictionary without the context model, train the model with it \
+                 (scripts/train_context.py --dictionary) and build the dictionary with the new model",
+                gaps.join(", ")
+            )));
+        }
+    }
     let failed = |err: std::io::Error| Error::Build(format!("{}: {err}", output.display()));
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent).map_err(failed)?;
@@ -342,18 +370,19 @@ fn plain(feats: &str) -> &str {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (export, counts, output, paradigms) = match args.as_slice() {
-        [export, counts, output] => (export, counts, output, None),
-        [export, counts, output, paradigms] => (
-            export,
-            counts,
-            output,
-            (paradigms != "-").then(|| Path::new(paradigms)),
-        ),
+    fn model(path: &str) -> Option<&Path> {
+        (path != "-").then(|| Path::new(path))
+    }
+    let (export, counts, output, paradigms, context) = match args.as_slice() {
+        [export, counts, output] => (export, counts, output, None, None),
+        [export, counts, output, paradigms] => (export, counts, output, model(paradigms), None),
+        [export, counts, output, paradigms, context] => {
+            (export, counts, output, model(paradigms), model(context))
+        }
         _ => {
             eprintln!(
                 "usage: enmorph-build <export directory> <counts directory> <dictionary file> \
-                 [<paradigm model>]"
+                 [<paradigm model> [<context model>]], - for no model"
             );
             return ExitCode::FAILURE;
         }
@@ -363,6 +392,7 @@ fn main() -> ExitCode {
         Path::new(counts),
         Path::new(output),
         paradigms,
+        context,
     ) {
         Ok(size) => {
             println!("{output}: {size} bytes");
@@ -446,7 +476,7 @@ mod tests {
         let output = dir.join("en.dict");
         let error = |lexemes: &str, output: &Path| {
             fs::write(export.join("lexemes.tsv"), lexemes).unwrap();
-            build(&export, &counts, output, None)
+            build(&export, &counts, output, None, None)
                 .unwrap_err()
                 .to_string()
         };
@@ -472,14 +502,14 @@ mod tests {
         fs::write(export.join("lexemes.tsv"), line).unwrap();
         // An error of the counts names its file once
         fs::write(counts.join("analyses.tsv"), "a\tNOUN\ta\t_\tmany\n").unwrap();
-        let message = build(&export, &counts, &output, None)
+        let message = build(&export, &counts, &output, None, None)
             .unwrap_err()
             .to_string();
         assert!(message.contains("analyses.tsv:1: wrong count"), "{message}");
         assert_eq!(message.matches("build error").count(), 1, "{message}");
         fs::write(counts.join("analyses.tsv"), "").unwrap();
         fs::write(export.join("variants.tsv"), "colour\tNOUN\n").unwrap();
-        let message = build(&export, &counts, &output, None)
+        let message = build(&export, &counts, &output, None, None)
             .unwrap_err()
             .to_string();
         assert!(message.contains("variants.tsv:1: wrong line"), "{message}");
@@ -487,7 +517,7 @@ mod tests {
         fs::write(export.join("meta.json"), "[]").unwrap();
         assert!(error(line, &output).contains("not an object of JSON"));
         fs::write(export.join("meta.json"), "{}").unwrap();
-        assert!(build(&export, &counts, &output, None).is_ok());
+        assert!(build(&export, &counts, &output, None, None).is_ok());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -529,7 +559,7 @@ mod tests {
         .unwrap();
         fs::write(counts.join("sources.json"), "{\"release\": \"r2.19\"}").unwrap();
         let output = dir.join("en.dict");
-        build(&export, &counts, &output, None).unwrap();
+        build(&export, &counts, &output, None, None).unwrap();
         let dictionary = enmorph::Dictionary::open(&output).unwrap();
         assert_eq!(
             dictionary.meta(),

@@ -40,6 +40,12 @@ impl<'d> UdTag<'d> {
             .map(|(_, value)| value)
     }
 
+    /// Features the context model reads, `feats` without `Abbr`: the dictionary knows
+    /// abbreviations, the model chooses between their analyses as between those of other words
+    pub(crate) fn model_feats(self) -> impl Iterator<Item = (&'d str, &'d str)> {
+        self.feats().filter(|&(name, _)| name != "Abbr")
+    }
+
     /// Features in CoNLL-U notation: "Number=Sing|Person=3"
     pub fn feats_string(self) -> String {
         self.feats()

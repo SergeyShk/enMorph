@@ -7,7 +7,13 @@ The dictionary of enMorph (en.dict) is built from:
 - the table of closed classes (data/closed-classes.tsv), reviewed after UD English EWT, and the
   counts of analyses from its training part (https://github.com/UniversalDependencies/UD_English-EWT),
   release 2.19, licensed under the Creative Commons Attribution-ShareAlike 4.0 International License
-  (CC BY-SA 4.0).
+  (CC BY-SA 4.0);
+- the weights of the context model (data/en-context.bin), trained on the training part of UD English
+  EWT and on the training part of UD English GUM (https://github.com/UniversalDependencies/UD_English-GUM),
+  release 2.19, of the genres academic, bio, conversation, court, interview, news, speech, textbook,
+  vlog and voyage only: the annotations of GUM are licensed under the Creative Commons Attribution
+  4.0 International License (CC BY 4.0), and the texts of these genres under CC BY, CC BY-SA 3.0 or
+  are in the public domain.
 
 The enMorph dictionary is an adaptation of these data and is distributed under the Creative Commons
 Attribution-ShareAlike 4.0 International License (CC BY-SA 4.0):

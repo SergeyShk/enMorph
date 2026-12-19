@@ -33,10 +33,10 @@ pub(crate) const MAX_ENDING: usize = 5;
 pub(crate) const MIN_ENDING_COUNT: u32 = 3;
 /// Largest dictionary file: offsets into the lists of analyses are of 32 bits
 pub(crate) const MAX_FILE: u64 = 1 << 31;
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const HEADER: usize = 16;
 const ALIGN: usize = 8;
-const SECTIONS: usize = 14;
+const SECTIONS: usize = 15;
 
 /// Contents of a dictionary for writing into a file
 #[cfg(any(test, feature = "build"))]
@@ -77,6 +77,8 @@ pub(crate) struct Sections {
     pub tag_weights: Vec<u32>,
     /// Weights of the paradigm model (`scripts/train_paradigms.py`); empty without a model
     pub paradigm_model: Vec<u8>,
+    /// Weights of the context model (`scripts/train_context.py`); empty without a model
+    pub context: Vec<u8>,
 }
 
 /// Bounds of the sections in the bytes of the file
@@ -96,6 +98,7 @@ pub(crate) struct Layout {
     pub guess_records: Range<usize>,
     pub tag_weights: Range<usize>,
     pub paradigm_model: Range<usize>,
+    pub context: Range<usize>,
     /// CRC32 of the file after its header
     pub checksum: u32,
 }
@@ -138,6 +141,7 @@ pub(crate) fn write(sections: &Sections) -> Vec<u8> {
     section(&u32_bytes(&sections.guess_records));
     section(&u32_bytes(&sections.tag_weights));
     section(&sections.paradigm_model);
+    section(&sections.context);
     let checksum = crc32fast::hash(&out[HEADER..]);
     out[12..HEADER].copy_from_slice(&checksum.to_le_bytes());
     out
@@ -212,6 +216,7 @@ pub(crate) fn layout(data: &[u8], checked: bool) -> Result<Layout, Error> {
         guess_records: section(4)?,
         tag_weights: section(4)?,
         paradigm_model: section(1)?,
+        context: section(1)?,
         checksum: 0,
     };
     if at != data.len() {
@@ -575,21 +580,21 @@ pub(crate) mod tests {
             assert!(layout(broken, true).is_err());
         }
         let mut other = data.clone();
-        other[8] = 1;
+        other[8] = 2;
         assert!(
             layout(&other, true)
                 .err()
                 .unwrap()
                 .to_string()
-                .contains("format version 1, supported 2: build the dictionary again")
+                .contains("format version 2, supported 3: build the dictionary again")
         );
-        other[8] = 3;
+        other[8] = 4;
         assert!(
             layout(&other, true)
                 .err()
                 .unwrap()
                 .to_string()
-                .contains("format version 3, supported 2: the dictionary is of a newer enMorph")
+                .contains("format version 4, supported 3: the dictionary is of a newer enMorph")
         );
         let mut foreign = data.clone();
         foreign[0] = b'X';

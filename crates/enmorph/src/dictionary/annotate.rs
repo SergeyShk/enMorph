@@ -1,6 +1,16 @@
 //! The analyses of the words of a sentence and the analysis of a document of the anySeg segmenter
 
-use super::{Analysis, Dictionary, is_apostrophe};
+use std::ops::Range;
+
+use super::{Analysis, Dictionary, context, is_apostrophe};
+use crate::Error;
+
+/// Length of a part of a sentence in the analysis in context: the model analyzes a long sentence
+/// by parts, so its memory does not grow with the input
+pub const SENTENCE_CHUNK: usize = 256;
+/// Sentences of a document that the analysis in context takes at a time
+#[cfg(feature = "anyseg")]
+pub(crate) const SENTENCE_GROUP: usize = 64;
 
 /// Kinds of the pronouns after which `'s` is a verb: `it's`, `that's`, `what's`, `who's`,
 /// `everything's`; after an indefinite pronoun it is a possessive (`someone's`)
@@ -51,21 +61,122 @@ impl Dictionary {
         }
     }
 
-    /// The fields of CoNLL-U of the words of a sentence by the first of their analyses, as
-    /// `sentence_analyses` orders them, pushed to `fields`; a word without analyses is in lower
+    /// The analyses of the words of sentences, each token given by its words: in context, as
+    /// `analyze_sentences` orders them, or as `sentence_analyses` does
+    #[doc(hidden)]
+    pub fn sentences_analyses<S: AsRef<str>>(
+        &self,
+        sentences: &[&[&[S]]],
+        context: bool,
+    ) -> Result<Vec<Vec<Vec<Analysis>>>, Error> {
+        if context {
+            return self.analyze_sentences(sentences);
+        }
+        Ok((sentences.iter())
+            .map(|tokens| {
+                let mut analyses = Vec::new();
+                self.sentence_analyses(tokens, &mut analyses);
+                analyses
+            })
+            .collect())
+    }
+
+    /// The fields of CoNLL-U of the words of sentences by the first of their analyses, as
+    /// `sentences_analyses` orders them, pushed to `fields`; a word without analyses is in lower
     /// case with the part of speech X
     #[doc(hidden)]
-    pub fn sentence_fields<'d, S: AsRef<str>>(
+    pub fn sentences_fields<'d, S: AsRef<str>>(
         &'d self,
-        tokens: &[&[S]],
+        sentences: &[&[&[S]]],
+        context: bool,
         fields: &mut Vec<Fields<'d>>,
-    ) {
-        let mut analyses = Vec::new();
-        self.sentence_analyses(tokens, &mut analyses);
-        let words = tokens.iter().flat_map(|words| words.iter());
-        for (word, analyses) in words.zip(analyses) {
+    ) -> Result<(), Error> {
+        let analyses = self.sentences_analyses(sentences, context)?;
+        let words =
+            (sentences.iter()).flat_map(|tokens| tokens.iter().flat_map(|words| words.iter()));
+        for (word, analyses) in words.zip(analyses.into_iter().flatten()) {
             fields.push(self.fields(word.as_ref(), analyses.into_iter().next()));
         }
+        Ok(())
+    }
+
+    /// Analyses of the words of a sentence in context: the analyses of `analyze` ordered by the
+    /// context model of the dictionary, by the probability of their part of speech and features
+    /// in the sentence. Analyses that differ only in the lemma or in features the model does not
+    /// read (`dog` and `Dog`) share that probability by their probabilities without context and
+    /// keep their order. The first word with a letter or a digit starts the sentence, where a
+    /// capital says nothing of the case of the lemma (`The`, `May`); a sentence longer than
+    /// `SENTENCE_CHUNK` words is analyzed by parts. The model is read on the first call
+    ///
+    /// ```
+    /// # #[cfg(feature = "bundled")] {
+    /// let dictionary = enmorph::Dictionary::bundled()?;
+    /// let sentence = dictionary.analyze_sentence(&["I", "can", "fish"])?;
+    /// let pos = |analysis: &enmorph::Analysis| dictionary.ud_tag(analysis.ud).unwrap().pos();
+    /// assert_eq!(pos(&sentence[1][0]), "AUX");
+    /// assert_eq!(pos(&sentence[2][0]), "VERB");
+    /// # }
+    /// # Ok::<(), enmorph::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Context`] if the dictionary has no context model, [`Error::Format`] if its model
+    /// is damaged
+    pub fn analyze_sentence<S: AsRef<str>>(
+        &self,
+        words: &[S],
+    ) -> Result<Vec<Vec<Analysis>>, Error> {
+        let tokens: Vec<&[S]> = words.iter().map(std::slice::from_ref).collect();
+        let mut sentences = self.analyze_sentences(&[&tokens])?;
+        Ok(sentences.pop().unwrap_or_default())
+    }
+
+    /// Analyses in context of the words of sentences, each token given by its words: the
+    /// analyses of `sentence_analyses` ordered as `analyze_sentence` orders them. The model runs
+    /// over four sentences at once, and the analyses are those of every sentence alone
+    #[doc(hidden)]
+    pub fn analyze_sentences<S: AsRef<str>>(
+        &self,
+        sentences: &[&[&[S]]],
+    ) -> Result<Vec<Vec<Vec<Analysis>>>, Error> {
+        let context = self.context()?;
+        let words: Vec<Vec<&str>> = (sentences.iter())
+            .map(|tokens| {
+                (tokens
+                    .iter()
+                    .flat_map(|words| words.iter())
+                    .map(AsRef::as_ref))
+                .collect()
+            })
+            .collect();
+        // The parts of the sentences: the number of the sentence, its words and their analyses
+        let mut parts = Vec::new();
+        for (number, tokens) in sentences.iter().enumerate() {
+            let mut analyses = Vec::with_capacity(words[number].len());
+            self.sentence_analyses(tokens, &mut analyses);
+            let mut analyses = analyses.into_iter();
+            for range in sentence_parts(words[number].len(), SENTENCE_CHUNK) {
+                let part: Vec<Vec<Analysis>> = analyses.by_ref().take(range.len()).collect();
+                parts.push((number, range, part));
+            }
+        }
+        let numbers: Vec<usize> = parts.iter().map(|&(number, _, _)| number).collect();
+        let pieces = (parts.into_iter())
+            .map(|(number, range, analyses)| context::Sentence {
+                words: words[number][range.clone()].to_vec(),
+                analyses,
+                first: range.start == 0,
+            })
+            .collect();
+        let mut result: Vec<Vec<Vec<Analysis>>> = words
+            .iter()
+            .map(|words| Vec::with_capacity(words.len()))
+            .collect();
+        for (number, analyses) in numbers.into_iter().zip(context.rank(pieces)) {
+            result[number].extend(analyses);
+        }
+        Ok(result)
     }
 
     /// The analyses of a host and of the clitic `word` after it in one token that fit the token
@@ -149,13 +260,12 @@ impl Dictionary {
     }
 
     /// Fills the columns LEMMA, UPOS and FEATS of the words of a document of the anySeg segmenter
-    /// (the crate is `enmorph::anyseg`) with the most probable analysis of every word. The first
-    /// word with a letter or a digit starts its sentence: a capital there says nothing of the case
-    /// of the lemma (`The`, `May`). The words of a multiword token are analyzed by the token:
-    /// `do` of `don't` is an auxiliary, `'s` after a pronoun is a verb (`it's`), after `let` the
-    /// pronoun `us` and after a noun a possessive (`Bush's`), and `that` of `that's` is a pronoun.
-    /// A word without analyses gets its lower case as the lemma and the part of speech X; the
-    /// earlier values of the columns are replaced
+    /// (the crate is `enmorph::anyseg`) with the most probable analysis of every word in the
+    /// context of its sentence, as `analyze_sentence` orders the analyses; the earlier values of
+    /// the columns are replaced. The words of a multiword token are analyzed by the token: `do`
+    /// of `don't` is an auxiliary, `'s` after a pronoun is a verb (`it's`), after `let` the
+    /// pronoun `us` and after a noun a possessive (`Bush's`), and `that` of `that's` is a
+    /// pronoun. A word without analyses gets its lower case as the lemma and the part of speech X
     ///
     /// ```
     /// # #[cfg(feature = "bundled")] {
@@ -174,46 +284,93 @@ impl Dictionary {
     ///
     /// # Errors
     ///
-    /// [`Error::Document`](crate::Error::Document) if the document does not take the columns
+    /// [`Error::Context`] if the dictionary has no context model, [`Error::Format`] if its model
+    /// is damaged, [`Error::Document`] if the document does not take the columns
     #[cfg(feature = "anyseg")]
     #[cfg_attr(docsrs, doc(cfg(feature = "anyseg")))]
-    pub fn annotate(&self, document: &mut anyseg::Document) -> Result<(), crate::Error> {
-        let fields = self.document_fields(document);
+    pub fn annotate(&self, document: &mut anyseg::Document) -> Result<(), Error> {
+        let fields = self.document_fields(document, true)?;
+        set_fields(document, &fields)
+    }
+
+    /// `annotate` without the context model: the analyses of every word are ordered as
+    /// `analyze` orders them, with the words of multiword tokens and the start of a sentence read
+    /// as there
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Document`] if the document does not take the columns
+    #[cfg(feature = "anyseg")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "anyseg")))]
+    pub fn annotate_without_context(&self, document: &mut anyseg::Document) -> Result<(), Error> {
+        let fields = self.document_fields(document, false)?;
         set_fields(document, &fields)
     }
 
     /// The fields of every word of a document of the anySeg segmenter, as `annotate` gives them
+    /// in context or without it
     #[cfg(feature = "anyseg")]
-    pub(crate) fn document_fields(&self, document: &anyseg::Document) -> Vec<Fields<'_>> {
-        let mut fields = Vec::with_capacity(document.word_count());
-        for sentence in 0..document.sentence_count() {
-            with_tokens(document, sentence, |tokens| {
-                self.sentence_fields(tokens, &mut fields);
-            });
+    pub(crate) fn document_fields(
+        &self,
+        document: &anyseg::Document,
+        context: bool,
+    ) -> Result<Vec<Fields<'_>>, Error> {
+        if context {
+            self.context()?;
         }
-        fields
+        let mut fields = Vec::with_capacity(document.word_count());
+        let count = document.sentence_count();
+        for start in (0..count).step_by(SENTENCE_GROUP) {
+            let sentences = start..count.min(start + SENTENCE_GROUP);
+            let words = (sentences.clone()).flat_map(|sentence| document.sentence(sentence).words);
+            let analyses = self.document_analyses(document, sentences, context)?;
+            for (word, list) in words.zip(analyses.into_iter().flatten()) {
+                fields.push(self.fields(document.form(word), list.into_iter().next()));
+            }
+        }
+        Ok(fields)
+    }
+
+    /// The analyses of the words of the sentences `sentences` of a document, in context or as
+    /// `sentence_analyses` gives them
+    #[cfg(feature = "anyseg")]
+    pub(crate) fn document_analyses(
+        &self,
+        document: &anyseg::Document,
+        sentences: Range<usize>,
+        context: bool,
+    ) -> Result<Vec<Vec<Vec<Analysis>>>, Error> {
+        let forms: Vec<Vec<&str>> = (sentences.clone())
+            .map(|sentence| {
+                let words = document.sentence(sentence).words;
+                words.map(|word| document.form(word)).collect()
+            })
+            .collect();
+        let tokens: Vec<Vec<&[&str]>> = (sentences.zip(&forms))
+            .map(|(sentence, forms)| {
+                let sentence = document.sentence(sentence);
+                let base = sentence.words.start;
+                (sentence.tokens)
+                    .map(|token| {
+                        let words = document.token_words(token);
+                        &forms[words.start - base..words.end - base]
+                    })
+                    .collect()
+            })
+            .collect();
+        let sentences: Vec<&[&[&str]]> = tokens.iter().map(Vec::as_slice).collect();
+        self.sentences_analyses(&sentences, context)
     }
 }
 
-/// Calls `f` with the forms of the words of every token of a sentence of a document
-#[cfg(feature = "anyseg")]
-pub(crate) fn with_tokens<T>(
-    document: &anyseg::Document,
-    sentence: usize,
-    f: impl FnOnce(&[&[&str]]) -> T,
-) -> T {
-    let sentence = document.sentence(sentence);
-    let forms: Vec<&str> = (sentence.words.clone())
-        .map(|word| document.form(word))
-        .collect();
-    let base = sentence.words.start;
-    let tokens: Vec<&[&str]> = (sentence.tokens)
-        .map(|token| {
-            let words = document.token_words(token);
-            &forms[words.start - base..words.end - base]
-        })
-        .collect();
-    f(&tokens)
+/// Parts of a sentence of `len` words of `size` words each, except a tail of one word, which
+/// would have no neighbors: the last two parts are then of `size - 1` and 2 words
+fn sentence_parts(len: usize, size: usize) -> impl Iterator<Item = Range<usize>> {
+    debug_assert!(size > 2);
+    let count = len.div_ceil(size);
+    let last = (count.max(1) - 1) * size;
+    let bound = move |at: usize| at - usize::from(at == last && len > 1 && len % size == 1);
+    (0..count).map(move |part| bound(part * size)..bound(((part + 1) * size).min(len)))
 }
 
 /// The columns LEMMA, UPOS and FEATS of the words of a document from their fields
@@ -351,7 +508,7 @@ mod tests {
         assert_eq!(firsts(&[&["dog", "n't"]])[0], firsts(&[&["dog"]])[0]);
         let dictionary = Dictionary::bundled().unwrap();
         let mut fields = Vec::new();
-        dictionary.sentence_fields(&[&["That", "'s"]], &mut fields);
+        (dictionary.sentences_fields(&[&[&["That", "'s"]]], false, &mut fields)).unwrap();
         assert_eq!(fields[0].feats, Some("Number=Sing|PronType=Dem"));
     }
 
