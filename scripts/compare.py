@@ -535,7 +535,8 @@ def scores(gold: list[list[Token]], found: list[list[list[Candidate]]]) -> dict[
 
 def slot(token: Token) -> str | None:
     """The slot of inflection of a gold word whose form is not its lemma by definition: a plural
-    noun, a verb form other than the base (and the present of `be`), a degree of comparison"""
+    noun, a verb form other than the base (and the indicative present of `be`), a degree of
+    comparison"""
     feats = token.feats
     if token.pos == "NOUN":
         return "NNS" if feats.get("Number") == "Plur" else None
@@ -544,7 +545,8 @@ def slot(token: Token) -> str | None:
         if form == "Fin" and feats.get("Mood") != "Imp":
             if tense == "Past":
                 return "VBD"
-            if tense == "Pres":
+            # The present subjunctive is the base form: `that she get`, `that they be`
+            if tense == "Pres" and feats.get("Mood") != "Sub":
                 if feats.get("Person") == "3" and feats.get("Number") == "Sing":
                     return "VBZ"
                 return "VBP" if token.lemma.lower() == "be" else None
