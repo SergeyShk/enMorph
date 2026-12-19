@@ -1,6 +1,6 @@
 # Comparison
 
-enMorph gives all the analyses of a word, the most probable first, and orders them by the sentence with its context model. In context its first analysis has the right part of speech, features and lemma all together for 93.22 % of the words of EWT and 87.81 % of GENTLE, new to all systems; Stanza is right for 94.37 % and 88.64 %, spaCy `en_core_web_sm` for 73.27 % and 68.85 %. Its lemma in context is right more often than that of every other system on EWT. Without context its first lemma is right more often than that of simplemma on EWT, GUM and PUD, and an analysis with the right part of speech and lemma is among its analyses for 96-99 % of words. It analyzes 182 thousand tokens per second in context, 5.1 times faster than spaCy, and a million without, answers a short text together with loading in 3.0 ms, and every further process with the same dictionary adds 5.7 MB of memory.
+enMorph gives all the analyses of a word, the most probable first, and orders them by the sentence with its context model. In context its first analysis has the right part of speech, features and lemma all together for 93.22 % of the words of EWT and 87.81 % of GENTLE, new to all systems; Stanza is right for 94.37 % and 88.64 %, spaCy `en_core_web_sm` for 73.27 % and 68.85 %. Its lemma in context is right more often than that of every other system on EWT. Without context its first lemma is right more often than that of simplemma on EWT, GUM and PUD, and an analysis with the right part of speech and lemma is among its analyses for 96-99 % of words. It analyzes 173 thousand tokens per second in context, 5.1 times faster than spaCy, and 969 thousand without, answers a short text together with loading in 3.2 ms, and every further process with the same dictionary adds 5.7 MB of memory.
 
 ## Quality { #quality }
 
@@ -73,7 +73,7 @@ The share of words whose form the system gives for their gold lemma: plural noun
 | enMorph | 97.80 | **99.05** | 98.19 | 97.93 |
 | LemmInflect | **99.15** | 98.24 | **99.62** | **97.98** |
 
-Most misses are one word that the treebanks lemmatize differently: EWT and PUD give `people` the lemma `people` with `Number=Plur`, while for enMorph `people` with this lemma is a singular noun with the plural `peoples`, and GUM and GENTLE give it the lemma `person`, for which LemmInflect gives `persons`. Without this word enMorph gives the right form for 99.01, 99.03, 99.06 and 97.92 % of the words, LemmInflect for 99.14, 99.53, 99.62 and 98.50 %; the other misses of enMorph are mostly the plurals of numerals (`thousands`, `billions`), the plurals `data` and `media`, for which it gives none or `medias`, and the forms `proven` and `bore`.
+Most misses are one word that the treebanks lemmatize differently: EWT and PUD give `people` the lemma `people` with `Number=Plur`, while for enMorph `people` with this lemma is a singular noun with the plural `peoples`, and GUM and GENTLE give it the lemma `person`, for which LemmInflect gives `persons`. Without this word enMorph gives the right form for 99.01, 99.03, 99.06 and 97.92 % of the words, LemmInflect for 99.14, 99.53, 99.62 and 98.50 %. The other misses of enMorph are mostly gold forms equal to the lemma (`data`, `media`, `be` as a present tense) and other forms of the lexeme than the one `inflect` gives: British spellings (`travelled`), archaic forms (`hath`), `proven` and `bore`, for which it gives `proved` and `beared`; fewer are forms the dictionary lacks, mostly plurals of numerals (`thousands`), and lemmas it lacks, which LemmInflect guesses.
 
 ## Speed { #speed }
 
@@ -83,15 +83,15 @@ The time to analyze a text together with importing and loading the system in a n
 
 ![Text analysis time with loading by text size](img/speed.svg)
 
-On a short text almost all the time goes to loading: enMorph answers in 3.0 ms and in 4.3 ms in context, simplemma in 94 ms, spaCy in 0.79 s, Stanza in 1.7 s. On a long text the analysis speed decides, tokens per second without loading, more is better:
+On a short text almost all the time goes to loading: enMorph answers in 3.2 ms and in 4.3 ms in context, simplemma in 94 ms, spaCy in 0.85 s, Stanza in 1.8 s. On a long text the analysis speed decides, tokens per second without loading, more is better:
 
 | System | Tokens per second |
 | :----- | :---------------- |
-| simplemma, lemmas only | 2,809,056 |
-| enMorph | 1,024,684 |
-| enMorph in context | 181,713 |
-| spaCy en_core_web_sm | 35,583 |
-| Stanza | 2,662 |
+| simplemma, lemmas only | 2,880,175 |
+| enMorph | 968,966 |
+| enMorph in context | 173,084 |
+| spaCy en_core_web_sm | 34,272 |
+| Stanza | 2,715 |
 
 enMorph gives all the analyses of a word, with features and probabilities; its lemmatization alone is 2.3 times slower than simplemma, see [Operations](#operations).
 
@@ -120,11 +120,11 @@ simplemma keeps its answers in a cache: with the cache filled by an earlier run 
 | Growth of process memory | 13.4 MB | 36 MB | 279 MB | 710 MB |
 | Every further process | 5.7 MB | 33 MB | 293 MB | 0.6-1.4 GB |
 
-The dictionary file of enMorph is mapped into memory, so `multiprocessing` or joblib processes and web server workers share it: most of the 13.4 MB of the first process is the dictionary, and every further process adds only its own tables, models and analyses. The context model is read on the first analysis of a sentence: about 3 ms and 3 MB more, and 7.9 MB for every further process; the model of unknown words on the first guessed word: under 1 ms and 0.2 MB more. Simultaneous first calls of an analyzer from several threads build a model once.
+The dictionary file of enMorph is mapped into memory, so `multiprocessing` or joblib processes and web server workers share it: most of the 13.4 MB of the first process is the dictionary, and every further process adds only its own tables, models and analyses. The context model is read on the first analysis of a sentence: about 1 ms and 3 MB more, and 7.9 MB for every further process; the model of unknown words on the first guessed word: under 1 ms and 0.2 MB more. Simultaneous first calls of an analyzer from several threads build a model once.
 
 ## How it was measured { #method }
 
 - Quality, inflection and text analysis - the [`scripts/compare.py`](https://github.com/SergeyShk/enMorph/blob/master/scripts/compare.py) script: `uv run --with-editable . scripts/compare.py target/compare --chart docs/img/speed.svg`. It installs the systems into a separate environment with the versions of all packages pinned in `scripts/compare.py.lock` (enMorph - the build of the repository, or a wheel with `uv run --with dist/enmorph-*.whl`), downloads the treebank test parts and the Stanza model with checksum verification before measuring and analyzes the gold words; enMorph in context annotates a document of the gold tokens, with the words of the multiword tokens and the gold sentences. Inflection - the 2,954, 4,086, 3,421 and 2,078 words of EWT, GUM, PUD and GENTLE of these forms, without typos, foreign words, abbreviations, words of multiword tokens, modal verbs and words of other signs than letters and hyphens.
 - Versions: Python 3.11, enMorph 0.1.0.dev7, simplemma 2.0.0, spaCy 3.8.21 with the en_core_web_sm 3.8.0 model without the parser and NER, Stanza 1.15.1 with the default model on the CPU (torch 2.15.0), LemmInflect 0.2.4. Computer - Apple M3 Pro, macOS 26, with other applications running (load average about 3), so the speeds are an order of magnitude.
-- Text analysis speed - the 25,094 words of the EWT test part with punctuation: tokens per second - the best of two analyses of the whole part after loading, chart points - the best of three runs of importing, loading and analyzing the first 10-50,000 words in a new process. Only the call of the system is measured: enMorph `analyze_many` of all the words and in context `annotate` of the document, simplemma `lemmatize` of each word with an empty cache, spaCy `nlp.pipe` of the sentences, Stanza the whole text; enMorph and simplemma run in one thread, spaCy and Stanza with their default settings.
+- Text analysis speed - the 25,094 words of the EWT test part with punctuation: tokens per second - the best of two analyses of the whole part after loading, chart points - the best of three runs of importing, loading and analyzing the first 10-25,000 words in a new process. Only the call of the system is measured: enMorph `analyze_many` of all the words and in context `annotate` of the document, simplemma `lemmatize` of each word with an empty cache, spaCy `nlp.pipe` of the sentences, Stanza the whole text; enMorph and simplemma run in one thread, spaCy and Stanza with their default settings.
 - Operations - the 21,998 words of the EWT test part without punctuation, for `analyze_sentence` its 2,077 sentences of 24,740 tokens with punctuation, a multiword token as one token; the best of three runs in one thread, except the row with threads; nouns and verbs - the lexemes of the gold lemmas of the 4,012 nouns and 2,604 verbs. Loading and memory - importing, creating the analyzer and the first analysis, the growth of the resident memory of the process (`ps -o rss`), the median of seven runs; a further process - the growth of the memory the process does not share with others (USS), in each of four `multiprocessing` processes that load the system and analyze 200 sentences.

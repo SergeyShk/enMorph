@@ -116,7 +116,7 @@ STANZA_MODELS = (
     "03960e981a2e7e86151a898a8e675d2026cecc73/models/{filename}"
 )
 # Text sizes for the speed chart, tokens
-SIZES = (10, 100, 1_000, 10_000, 50_000)
+SIZES = (10, 100, 1_000, 10_000, 25_000)
 # New processes for every point of the chart
 CURVE_RUNS = 3
 # Inflection: modal verbs have no forms to ask, and a word or lemma of other signs is no task
@@ -844,7 +844,7 @@ def evaluate(systems: list[str], data: Path) -> dict:
             for size in SIZES:
                 # The best of several processes: a single start of a few milliseconds varies by half
                 runs = [measure(name, data, size) for _ in range(CURVE_RUNS)]
-                curve.append((size, min(run["load"] + run["first"] for run in runs)))
+                curve.append((runs[0]["tokens"], min(run["load"] + run["first"] for run in runs)))
             full = measure(name, data, 0)
             speed = full["tokens"] / full["best"]
             result |= {"quality": quality, "speed": speed, "curve": curve}
