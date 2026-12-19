@@ -83,7 +83,7 @@ The time to analyze a text together with importing and loading the system in a n
 
 ![Text analysis time with loading by text size](img/speed.svg)
 
-On a short text almost all the time goes to loading: enMorph answers in 3.2 ms and in 4.3 ms in context, simplemma in 94 ms, spaCy in 0.85 s, Stanza in 1.8 s. On a long text the analysis speed decides, tokens per second without loading, more is better:
+On a short text almost all the time goes to loading: enMorph answers in 3.2 ms and in 4.3 ms in context, simplemma in 94 ms, spaCy in 0.85 s, Stanza in 1.7 s. On a long text the analysis speed decides, tokens per second without loading, more is better:
 
 | System | Tokens per second |
 | :----- | :---------------- |
