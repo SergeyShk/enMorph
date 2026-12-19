@@ -1,7 +1,7 @@
 from collections.abc import Iterable, Mapping, Sequence
 from os import PathLike
 from pathlib import Path
-from typing import final
+from typing import Literal, Protocol, TypeVar, final
 
 from ._types import DictionaryInfo
 
@@ -71,6 +71,32 @@ def _analyses_analyzer(
 ) -> Analyzer:
     """Restores the analyzer of analyses from pickle"""
 
+def _main(args: list[str]) -> int:
+    """The enmorph command with the arguments: its exit code"""
+
+class _Word(Protocol):
+    @property
+    def index(self) -> int: ...
+
+class _Token(Protocol):
+    @property
+    def words(self) -> Iterable[_Word]: ...
+
+class _Document(Protocol):
+    # An anyseg.Document or an object with the same interface; sentences may be absent
+    def column(self, name: Literal["form"], /) -> Iterable[str]: ...
+    @property
+    def multiword_tokens(self) -> Iterable[_Token]: ...
+    def set_columns(
+        self,
+        *,
+        lemma: list[str],
+        upos: list[str],
+        feats: list[str | None],
+    ) -> object: ...
+
+_D = TypeVar("_D", bound=_Document)
+
 @final
 class Analyzer:
     """Morphological analyzer of English"""
@@ -98,6 +124,9 @@ class Analyzer:
 
     def lemmatize(self, words: Iterable[str]) -> list[str]:
         """Lemmas of a list of word forms"""
+
+    def annotate(self, document: _D) -> _D:
+        """Analysis of a document of the anySeg segmenter"""
 
     def is_known(self, word: str) -> bool:
         """Whether the dictionary has the word form"""

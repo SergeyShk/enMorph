@@ -48,6 +48,10 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           # The workspace turns on the feature build: the module builds the core without it
           cargo clippy -p enmorph --no-default-features --locked -- -D warnings
+          # The module builds the command without the dictionary of the crate
+          cargo clippy -p enmorph --no-default-features --features cli --all-targets --locked -- -D warnings
+          # No member of the workspace turns on the feature anyseg
+          cargo clippy -p enmorph --all-features --all-targets --locked -- -D warnings
       - name: Rustdoc
         run: cargo doc --no-deps --all-features -p enmorph -p enmorph-dict-en --locked
         env:

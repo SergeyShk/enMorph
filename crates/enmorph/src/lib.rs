@@ -18,28 +18,36 @@
 //! ```
 //!
 //! Features: `bundled` (on by default) - the dictionary of enMorph from the crate
-//! `enmorph-dict-en`, `build` - building dictionaries (`Builder`)
+//! `enmorph-dict-en`, `anyseg` - the analysis of a document of the anySeg segmenter
+//! (`Dictionary::annotate`), `cli` - the command `enmorph` (`cargo install enmorph --features
+//! cli`), `build` - building dictionaries (`Builder`)
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod alphabet;
 #[cfg(any(test, feature = "build"))]
 mod builder;
+#[cfg(feature = "cli")]
+#[doc(hidden)]
+pub mod cli;
 mod dictionary;
 mod error;
 mod format;
 mod rules;
 mod ud;
 
+#[cfg(feature = "anyseg")]
+#[cfg_attr(docsrs, doc(cfg(feature = "anyseg")))]
+pub use anyseg;
 #[cfg(feature = "build")]
 #[cfg_attr(docsrs, doc(cfg(feature = "build")))]
 pub use builder::Builder;
-#[doc(hidden)]
-pub use dictionary::GuessCandidate;
 pub use dictionary::{Analysis, Dictionary, Entry, Sample, Source};
+#[doc(hidden)]
+pub use dictionary::{Fields, GuessCandidate};
 pub use error::Error;
 pub use ud::UdTag;
 
 /// Examples of the README of the crate are doc tests
-#[cfg(all(doctest, feature = "bundled"))]
+#[cfg(all(doctest, feature = "bundled", feature = "anyseg"))]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;

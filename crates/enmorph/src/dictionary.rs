@@ -16,6 +16,7 @@ use crate::rules::Rules;
 use crate::ud::{UdTag, UdTags};
 use once::BuildOnce;
 
+mod annotate;
 mod guess;
 mod once;
 mod own;
@@ -25,6 +26,9 @@ mod weights;
 #[cfg(any(test, feature = "build"))]
 pub(crate) use paradigm::{Model as ParadigmModel, sources as paradigm_sources};
 
+pub use annotate::Fields;
+#[cfg(feature = "cli")]
+pub(crate) use annotate::{one_line, set_fields, with_tokens};
 pub use guess::GuessCandidate;
 pub use own::Sample;
 
@@ -146,7 +150,13 @@ pub struct Dictionary {
     paradigms: Arc<BuildOnce<Result<paradigm::Paradigms, String>>>,
     /// Own words, shared by the copies until one adds others
     own_words: Arc<own::OwnWords>,
+    /// The features of every UD tag in CoNLL-U, made on the first annotation and shared by the
+    /// copies
+    feats: Arc<BuildOnce<TagFeats>>,
 }
+
+/// The features of every UD tag in CoNLL-U by its number; `None` for a tag without features
+type TagFeats = Box<[Option<Box<str>>]>;
 
 impl std::fmt::Debug for Dictionary {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -228,6 +238,7 @@ impl Dictionary {
             rules: Rules::default(),
             paradigms: Arc::default(),
             own_words: Arc::default(),
+            feats: Arc::default(),
             layout,
             storage: Arc::clone(&storage),
         };
@@ -309,8 +320,16 @@ impl Dictionary {
     /// that none of them fits is guessed: by its last part after a hyphen or by the dictionary
     /// words with its ending; a token that is none of these has no analyses (`qzxw`)
     pub fn analyze(&self, word: &str) -> Vec<Analysis> {
+        self.analyze_at(word, false)
+    }
+
+    /// `analyze` of a word that starts a sentence or not: at the start a capital says nothing of
+    /// the case of the lemma
+    pub(crate) fn analyze_at(&self, word: &str, start: bool) -> Vec<Analysis> {
         let word = normalized(word);
-        let analyses = self.rules.analyze(&word, self.found(&word), &self.ud);
+        let analyses = self
+            .rules
+            .analyze(&word, self.found(&word), &self.ud, start);
         if analyses.is_empty() {
             return self.guess(&word);
         }

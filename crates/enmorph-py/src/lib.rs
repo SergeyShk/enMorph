@@ -6,11 +6,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::ErrorKind;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use pyo3::create_exception;
-use pyo3::exceptions::{PyLookupError, PyOSError, PyTypeError, PyValueError};
+use pyo3::exceptions::{
+    PyAttributeError, PyLookupError, PyOSError, PyOverflowError, PyTypeError, PyValueError,
+};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::{MutexExt, PyOnceLock};
@@ -1061,6 +1064,83 @@ impl Analyzer {
         Ok(result)
     }
 
+    /// Analysis of a document of the anySeg segmenter
+    ///
+    /// Description:
+    ///     Fills the columns lemma, upos and feats of the words of the document with the most
+    ///     probable analysis of every word and returns the document. The first word with a letter
+    ///     or a digit starts its sentence: a capital there says nothing of the case of the lemma
+    ///     ("The", "May"). The words of a multiword token are analyzed by the token: "do" of
+    ///     "don't" is an auxiliary, "'s" after a pronoun is a verb, after "let" the pronoun "us"
+    ///     and after a noun a possessive, and "that" of "that's" is a pronoun. A word without
+    ///     analyses gets its lower case as the lemma and the part of speech X; the earlier values
+    ///     of the columns are replaced. The document is an anyseg.Document or an object with the
+    ///     same column("form"), multiword_tokens (a token has words, a word has index), sentences
+    ///     (a sentence has words) and set_columns; without sentences the document is one
+    ///     sentence. The analysis goes without the GIL
+    ///
+    /// Arguments:
+    ///     document (anyseg.Document): The document
+    ///
+    /// Returns:
+    ///     anyseg.Document: The same document, filled
+    ///
+    /// Raises:
+    ///     ValueError: If the words of the multiword tokens or the first words of the sentences
+    ///         are not words of the document in order
+    ///     TypeError: If the object is not a document, a form is not a string, or the index of a
+    ///         word is not an integer
+    ///
+    /// Example:
+    ///     >>> from anyseg import Segmenter
+    ///     >>> from enmorph import Analyzer
+    ///     >>> document = Analyzer().annotate(Segmenter("en").segment("That's Bush's dog."))
+    ///     >>> [(word.form, word.lemma, word.upos) for word in document.words]
+    ///     [('That', 'that', 'PRON'), ("'s", 'be', 'AUX'), ('Bush', 'Bush', 'PROPN'), ("'s", "'s", 'PART'), ('dog', 'dog', 'NOUN'), ('.', '.', 'PUNCT')]
+    fn annotate<'py>(
+        &self,
+        py: Python<'py>,
+        document: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let column = document_attribute(document, intern!(py, "column"))?;
+        let set_columns = document_attribute(document, intern!(py, "set_columns"))?;
+        let mut words = Words::new(&column.call1(("form",))?)?;
+        let mut forms = Vec::new();
+        while words.next_chunk()? {
+            forms.append(&mut words.texts);
+            py.check_signals()?;
+        }
+        drop(words);
+        let multiword = multiword_tokens(document, forms.len())?;
+        let starts = sentence_starts(document, forms.len())?;
+        // Every token by its words
+        let mut tokens: Vec<Range<usize>> = Vec::with_capacity(forms.len());
+        let mut multiword = multiword.into_iter().peekable();
+        let mut word = 0;
+        while word < forms.len() {
+            let range = (multiword.next_if(|range| range.start == word)).unwrap_or(word..word + 1);
+            word = range.end;
+            tokens.push(range);
+        }
+        // The sentences by tokens: a sentence starts with the token of its first word
+        let mut bounds = vec![0];
+        let mut next_start = starts
+            .into_iter()
+            .skip_while(|&start| start == 0)
+            .peekable();
+        for (number, range) in tokens.iter().enumerate() {
+            if next_start.next_if(|&start| start <= range.start).is_some() {
+                while next_start.next_if(|&start| start <= range.start).is_some() {}
+                bounds.push(number);
+            }
+        }
+        bounds.push(tokens.len());
+        bounds.dedup();
+        let columns = self.columns(py, &forms, &tokens, &bounds)?;
+        set_columns.call((), Some(&columns))?;
+        Ok(document.clone())
+    }
+
     /// Whether the dictionary has the word form
     ///
     /// Description:
@@ -1129,6 +1209,66 @@ fn _analyzer(
 }
 
 impl Analyzer {
+    /// The columns lemma, upos and feats of the words of a document: `tokens` by their words,
+    /// `bounds` - the first token of every sentence and the number of tokens
+    fn columns<'py>(
+        &self,
+        py: Python<'py>,
+        forms: &[String],
+        tokens: &[Range<usize>],
+        bounds: &[usize],
+    ) -> PyResult<Bound<'py, PyDict>> {
+        // A part of speech, features and a lemma are one string object for all their words, and
+        // the columns are filled by chunks: a large document takes much less memory
+        let mut strings: HashMap<&str, Bound<'py, PyString>> = HashMap::new();
+        let mut lemma_strings: HashMap<String, Bound<'py, PyString>> = HashMap::new();
+        let (lemmas, parts, feats) = (PyList::empty(py), PyList::empty(py), PyList::empty(py));
+        let mut fields = Vec::with_capacity(CHUNK);
+        let mut sentence = 0;
+        while sentence + 1 < bounds.len() {
+            // Sentences of about CHUNK words: Ctrl+C is checked between them
+            let first = tokens[bounds[sentence]].start;
+            let mut last = sentence + 1;
+            while last + 1 < bounds.len() && tokens[bounds[last]].start - first < CHUNK {
+                last += 1;
+            }
+            let group = &bounds[sentence..=last];
+            sentence = last;
+            py.detach(|| {
+                for range in group.windows(2) {
+                    let part: Vec<&[String]> = (tokens[range[0]..range[1]].iter())
+                        .map(|words| &forms[words.clone()])
+                        .collect();
+                    self.dictionary.sentence_fields(&part, &mut fields);
+                }
+            });
+            for field in fields.drain(..) {
+                let mut string = |text| {
+                    (strings.entry(text))
+                        .or_insert_with(|| PyString::new(py, text))
+                        .clone()
+                };
+                parts.append(string(field.pos))?;
+                feats.append(field.feats.map(string))?;
+                let lemma = match lemma_strings.get(&field.lemma) {
+                    Some(lemma) => lemma.clone(),
+                    None => {
+                        let lemma = PyString::new(py, &field.lemma);
+                        lemma_strings.insert(field.lemma, lemma.clone());
+                        lemma
+                    }
+                };
+                lemmas.append(lemma)?;
+            }
+            py.check_signals()?;
+        }
+        let columns = PyDict::new(py);
+        columns.set_item(intern!(py, "lemma"), lemmas)?;
+        columns.set_item(intern!(py, "upos"), parts)?;
+        columns.set_item(intern!(py, "feats"), feats)?;
+        Ok(columns)
+    }
+
     /// An analyzer of the dictionary of the package or of the file at `path` with own words `words`
     fn create(
         py: Python<'_>,
@@ -1393,6 +1533,15 @@ fn load_error(path: &Path, err: enmorph::Error) -> PyErr {
     }
 }
 
+/// The command `enmorph` with `args`: its exit code. The core parses the arguments, reads the files
+/// and writes the result; the default dictionary is the one of the package
+#[pyfunction]
+fn _main(py: Python<'_>, args: Vec<std::ffi::OsString>) -> PyResult<u8> {
+    let path = default_path(py)?;
+    let version = package_version();
+    Ok(py.detach(|| enmorph::cli::run(args, &version, Some(&path))))
+}
+
 fn default_path(py: Python<'_>) -> PyResult<PathBuf> {
     let init: PathBuf = py.import("enmorph")?.getattr("__file__")?.extract()?;
     Ok(init.with_file_name("data").join("en.dict"))
@@ -1496,6 +1645,131 @@ fn text(word: &Bound<'_, PyAny>) -> PyResult<String> {
     Ok(lossy(word)?.0)
 }
 
+/// The first words of the sentences of a document in order, from its `sentences`; without them
+/// the document is one sentence
+fn sentence_starts(document: &Bound<'_, PyAny>, count: usize) -> PyResult<Vec<usize>> {
+    let py = document.py();
+    let name = intern!(py, "sentences");
+    if !document.hasattr(name)? {
+        return Ok(vec![0]);
+    }
+    let sentences = document.getattr(name)?;
+    let unordered = || {
+        PyValueError::new_err(
+            "The first words of the sentences must be words of the document in order",
+        )
+    };
+    let mut starts = Vec::new();
+    for sentence in sentences.try_iter()? {
+        let words = sentence_attribute(&sentence?, intern!(py, "words"))?;
+        // A sentence without words starts nothing
+        let Some(word) = words.try_iter()?.next() else {
+            continue;
+        };
+        let index = sentence_attribute(&word?, intern!(py, "index"))?;
+        let index = word_index(&index).ok_or_else(unordered)??;
+        if index >= count || starts.last().is_some_and(|&last| index <= last) {
+            return Err(unordered());
+        }
+        starts.push(index);
+    }
+    Ok(starts)
+}
+
+/// The multiword tokens of a document: the words of every token, consecutive words of the
+/// `count` words of the document in order
+fn multiword_tokens(document: &Bound<'_, PyAny>, count: usize) -> PyResult<Vec<Range<usize>>> {
+    let py = document.py();
+    let unordered = || {
+        PyValueError::new_err(
+            "The words of the multiword tokens must be consecutive words of the document in order",
+        )
+    };
+    let (mut tokens, mut next) = (Vec::new(), 0);
+    for token in document_attribute(document, intern!(py, "multiword_tokens"))?.try_iter()? {
+        let token = token?;
+        let mut range: Option<Range<usize>> = None;
+        for word in token_attribute(&token, intern!(py, "words"))?.try_iter()? {
+            let index = token_attribute(&word?, intern!(py, "index"))?;
+            let index = word_index(&index).ok_or_else(unordered)??;
+            range = match range {
+                None if index >= next => Some(index..index + 1),
+                Some(range) if index == range.end => Some(range.start..index + 1),
+                _ => return Err(unordered()),
+            };
+        }
+        // A token without words gives no words
+        let Some(range) = range else { continue };
+        if range.end > count {
+            return Err(unordered());
+        }
+        next = range.end;
+        tokens.push(range);
+    }
+    Ok(tokens)
+}
+
+/// The index of a word: `None` if it is out of the document (negative or past isize), a
+/// `TypeError` if it is not an integer
+fn word_index(index: &Bound<'_, PyAny>) -> Option<PyResult<usize>> {
+    match index.extract::<isize>() {
+        Err(err) if err.is_instance_of::<PyOverflowError>(index.py()) => None,
+        Err(_) => Some(Err(type_error(
+            "The index of a word must be an integer",
+            index,
+        ))),
+        Ok(index) => index.try_into().ok().map(Ok),
+    }
+}
+
+/// An attribute of a document: an object without it is not a document
+fn document_attribute<'py>(
+    document: &Bound<'py, PyAny>,
+    name: &Bound<'py, PyString>,
+) -> PyResult<Bound<'py, PyAny>> {
+    document.getattr(name).map_err(|err| {
+        attribute_error(
+            err,
+            "Expected an anyseg.Document or an object with column(), multiword_tokens and set_columns()",
+            document,
+        )
+    })
+}
+
+/// An attribute of a multiword token or of its word: `words`, `index`
+fn token_attribute<'py>(
+    object: &Bound<'py, PyAny>,
+    name: &Bound<'py, PyString>,
+) -> PyResult<Bound<'py, PyAny>> {
+    object.getattr(name).map_err(|err| {
+        let message = format!("A multiword token has words, and a word has index: no {name}");
+        attribute_error(err, &message, object)
+    })
+}
+
+/// An attribute of a sentence or of its word: `words`, `index`
+fn sentence_attribute<'py>(
+    object: &Bound<'py, PyAny>,
+    name: &Bound<'py, PyString>,
+) -> PyResult<Bound<'py, PyAny>> {
+    object.getattr(name).map_err(|err| {
+        let message = format!("A sentence has words, and a word has index: no {name}");
+        attribute_error(err, &message, object)
+    })
+}
+
+/// A `TypeError` for an object without an attribute, caused by the `AttributeError`: a mistake
+/// inside a property of the object raises it too
+fn attribute_error(err: PyErr, message: &str, object: &Bound<'_, PyAny>) -> PyErr {
+    let py = object.py();
+    if !err.is_instance_of::<PyAttributeError>(py) {
+        return err;
+    }
+    let error = type_error(message, object);
+    error.set_cause(py, Some(err));
+    error
+}
+
 fn type_error(message: &str, value: &Bound<'_, PyAny>) -> PyErr {
     let name = value
         .get_type()
@@ -1512,6 +1786,7 @@ fn _enmorph(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_analysis, m)?)?;
     m.add_function(wrap_pyfunction!(_analyzer, m)?)?;
     m.add_function(wrap_pyfunction!(_analyses_analyzer, m)?)?;
+    m.add_function(wrap_pyfunction!(_main, m)?)?;
     m.add("__version__", package_version())?;
     m.add(
         "__all__",
