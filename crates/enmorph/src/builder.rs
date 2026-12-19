@@ -54,9 +54,10 @@ const UD_FEATURES: [&str; 29] = [
 
 /// Builder of a dictionary from the forms of lexemes
 ///
-/// A lexeme is the forms of one lemma and part of speech. The longest common start of its forms is
-/// its stem and the rest are the suffixes of a paradigm; lexemes with one paradigm and the same tags
-/// share an inflection table. The forms of a table go in the order of the paradigm: the lemma, then
+/// A lexeme is the forms of one lemma and part of speech. The longest common start of its forms in
+/// use is its stem and the rest are the suffixes of a paradigm; lexemes with one paradigm and the
+/// same tags share an inflection table. An old form of another start has a table of its own with
+/// the lemma (`ywalked` of `walk`). The forms of a table go in the order of the paradigm: the lemma, then
 /// the main forms by their features (`VerbForm`, `Mood`, `Tense`, `Number`, `Person`...), then the
 /// variants in the same order. A lemma with capitals (`American`, `NASA`) is its form in lower
 /// case with a flag, so its table shares the paradigm of other words. An analysis of a word form
@@ -408,7 +409,7 @@ impl Builder {
     }
 
     /// Builds the dictionary in the binary format
-    pub fn build(&self) -> Result<Vec<u8>, Error> {
+    pub fn build<'s>(&'s self) -> Result<Vec<u8>, Error> {
         let mut tags = Interned::default();
         let mut suffixes = Interned::default();
         let mut paradigms: Interned<Vec<u32>> = Interned::default();
@@ -445,31 +446,29 @@ impl Builder {
                     row.flags |= case;
                     rows.insert(0, row);
                 }
-                None => rows.insert(
-                    0,
-                    Row {
-                        word: lemma,
-                        feats: "",
-                        ud: tags.number((pos.clone(), String::new()), "UD tags", u16::MAX)? as u16,
-                        place: Place::default(),
-                        flags: LEMMA_ONLY,
-                        count: 0,
-                        rank: None,
-                    },
-                ),
+                None => rows.insert(0, lemma_row(lemma, pos, &mut tags)?),
             }
-            if rows.len() > 1 << 16 {
-                return Err(Error::Build(format!("lexeme {lemma:?} has too many forms")));
-            }
-            let (paradigm, cells) = table_of(&rows, &mut suffixes, &mut paradigms)?;
-            let table = tables.number((paradigm, cells), "inflection tables", u16::MAX)?;
-            for (form, row) in rows.iter().enumerate() {
-                if row.flags & LEMMA_ONLY == 0 {
-                    words.entry(row.word).or_default().push(Listed {
-                        record: table << 16 | form as u32,
-                        place: row.place,
-                    });
+            let (rows, apart) = by_stem(rows);
+            let mut add = |rows: &[Row<'s>]| -> Result<u32, Error> {
+                if rows.len() > 1 << 16 {
+                    return Err(Error::Build(format!("lexeme {lemma:?} has too many forms")));
                 }
+                let (paradigm, cells) = table_of(rows, &mut suffixes, &mut paradigms)?;
+                let table = tables.number((paradigm, cells), "inflection tables", u16::MAX)?;
+                for (form, row) in rows.iter().enumerate() {
+                    if row.flags & LEMMA_ONLY == 0 {
+                        words.entry(row.word).or_default().push(Listed {
+                            record: table << 16 | form as u32,
+                            place: row.place,
+                        });
+                    }
+                }
+                Ok(table)
+            };
+            let table = add(&rows)?;
+            if !apart.is_empty() {
+                let alone = std::iter::once(lemma_row(lemma, pos, &mut tags)?).chain(apart);
+                add(&alone.collect::<Vec<_>>())?;
             }
             // A lowercase unknown word is no name: a lemma with capitals (`American`) guesses
             // nothing
@@ -558,6 +557,35 @@ impl Builder {
         let key = (pos.to_owned(), feats.to_owned());
         self.tag_frequencies.get(&key).copied().unwrap_or(0)
     }
+}
+
+/// The row of a lemma that is no form of its lexeme, kept only for its analyses
+fn lemma_row<'a>(
+    lemma: &'a str,
+    pos: &str,
+    tags: &mut Interned<(String, String)>,
+) -> Result<Row<'a>, Error> {
+    Ok(Row {
+        word: lemma,
+        feats: "",
+        ud: tags.number((pos.to_owned(), String::new()), "UD tags", u16::MAX)? as u16,
+        place: Place::default(),
+        flags: LEMMA_ONLY,
+        count: 0,
+        rank: None,
+    })
+}
+
+/// The rows of a lexeme, the lemma first, that start with the stem of its forms in use, and its old
+/// forms of another start (`ywalked` of `walk`); all the rows of an old lemma are in use
+fn by_stem(rows: Vec<Row>) -> (Vec<Row>, Vec<Row>) {
+    let Some(&Row { word, flags, .. }) = rows.first() else {
+        return (rows, Vec::new());
+    };
+    let used = |row: &&Row| flags & OLD != 0 || row.flags & OLD == 0;
+    let stem = &word[..common_start(rows.iter().filter(used).map(|row| row.word))];
+    rows.into_iter()
+        .partition(|row| row.flags & OLD == 0 || row.word.starts_with(stem))
 }
 
 /// The paradigm and the cells of the table of the rows of a lexeme

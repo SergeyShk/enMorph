@@ -1112,6 +1112,17 @@ def test_own_words_take_no_old_forms_and_keep_other_words(morph):
     for word in ("learned", "geese", "travelled"):
         assert own.analyze(word) == morph.analyze(word)
         assert words_of(own.analyze(word)[0]) == words_of(morph.analyze(word)[0])
+    # Old forms of another start (ywalked, holp) and abbreviations (wan) are not the sample's
+    own = Analyzer(
+        words={"zqwalk": ("walk", "VERB"), "zqhelp": ("help", "VERB"), "zqwant": ("want", "VERB")}
+    )
+    assert own.lemmatize(["zqwalked", "zqhelps"]) == ["zqwalk", "zqhelp"]
+    assert set(words_of(own.analyze("zqwant")[0])) == {
+        "zqwant",
+        "zqwanting",
+        "zqwanted",
+        "zqwants",
+    }
 
 
 OWN_WORDS_PICKLE = """
