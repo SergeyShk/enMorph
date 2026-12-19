@@ -11,6 +11,8 @@ Fast English morphological analyzer written in Rust, the core of the
 - The forms of the lexeme of an analysis and the form with given features: `geese` in the singular is `goose`, `walk`
   in the past `walked`.
 - The dictionary is mapped into memory or read from the data of the program without copies.
+- Documents of the [anySeg](https://crates.io/crates/anyseg) segmenter get the lemma, the part of speech and the
+  features of every word in one call, the words of a contraction analyzed by their token.
 
 ## Installation
 
@@ -43,6 +45,40 @@ fn main() -> Result<(), enmorph::Error> {
     assert_eq!(goose.word, "goose");
     let forms: Vec<String> = dictionary.forms(geese).into_iter().map(|form| form.word).collect();
     assert_eq!(forms[..2], ["goose", "geese"]);
+    Ok(())
+}
+```
+
+## The enmorph command
+
+The feature `cli` builds the command `enmorph`, which analyzes text from files and the standard input and writes lemmas,
+CoNLL-U, TSV or JSON Lines:
+
+```bash
+cargo install enmorph --features cli
+echo "The children didn't see it." | enmorph
+```
+
+## Documents of anySeg
+
+With the feature `anyseg` the dictionary fills the columns of the words of a document of the segmenter
+[anySeg](https://crates.io/crates/anyseg), whose crate is `enmorph::anyseg`. The segmenter splits contractions and
+possessives into words, and the words of such a token are analyzed by the token: `do` of `don't` is an auxiliary, `'s`
+of `it's` a verb and of `Bush's` a possessive.
+
+```toml
+[dependencies]
+enmorph = { version = "0.1", features = ["anyseg"] }
+```
+
+```rust
+use enmorph::anyseg::{Column, Segmenter};
+
+fn main() -> Result<(), enmorph::Error> {
+    let dictionary = enmorph::Dictionary::bundled()?;
+    let mut document = Segmenter::new("en").unwrap().segment("It's Bush's dog.");
+    dictionary.annotate(&mut document)?;
+    assert_eq!(document.column(Column::Lemma, 1), Some("be"));
     Ok(())
 }
 ```

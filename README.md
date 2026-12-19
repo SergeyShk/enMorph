@@ -15,7 +15,7 @@
 **enMorph** is a morphological analyzer of English: a Rust core with a Python API. For a word form it will find the analyses in a dictionary - the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features - choose among them by the sentence and give the forms of a lexeme by their features: plurals, verb forms and degrees of comparison.
 
 > [!WARNING]
-> Work in progress: so far the analyzer finds the analyses of the words of its dictionary and of own words, analyzes punctuation, numbers, abbreviations and names by rules, guesses unknown words and gives the forms of a lexeme by their features; the choice by the sentence comes in the next versions. Versions `0.1.0.devN` are published on TestPyPI, and the documentation site appears with the first release.
+> Work in progress: so far the analyzer finds the analyses of the words of its dictionary and of own words, analyzes punctuation, numbers, abbreviations and names by rules, guesses unknown words, gives the forms of a lexeme by their features and analyzes the words of documents of the anySeg segmenter and of the `enmorph` command by their place in a token and a sentence; the choice by the context model comes in the next versions. Versions `0.1.0.devN` are published on TestPyPI, and the documentation site appears with the first release.
 
 ## Installation
 
@@ -40,9 +40,20 @@ analysis.inflect(Number="Sing")  # 'goose'
 morph.lemmatize(["The", "children", "went", "home"])  # ['the', 'child', 'go', 'home']
 morph.analyze("glorpiest")[0].lemma  # 'glorpy', a guess
 Analyzer(words={"doomspend": ("spend", "VERB")}).analyze("doomspent")[0].lemma  # 'doomspend'
+
+from anyseg import Segmenter  # pip install anyseg
+
+morph.annotate(Segmenter("en").segment("It's Bush's dog.")).column("lemma")
+# ['it', 'be', 'Bush', "'s", 'dog', '.']
 ```
 
-The analyzer, the analyses and the forms of a lexeme are described on the [Analyzer](https://github.com/SergeyShk/enMorph/blob/master/docs/analyzer.md), [Word analysis](https://github.com/SergeyShk/enMorph/blob/master/docs/analysis.md) and [Inflection](https://github.com/SergeyShk/enMorph/blob/master/docs/inflection.md) pages.
+The `enmorph` command analyzes text from files and the standard input and writes lemmas, CoNLL-U, TSV or JSON Lines:
+
+```bash
+echo "The children didn't see it." | enmorph  # the child do not see it .
+```
+
+The analyzer, the analyses, the forms of a lexeme and the command are described on the [Analyzer](https://github.com/SergeyShk/enMorph/blob/master/docs/analyzer.md), [Word analysis](https://github.com/SergeyShk/enMorph/blob/master/docs/analysis.md), [Inflection](https://github.com/SergeyShk/enMorph/blob/master/docs/inflection.md) and [enmorph command](https://github.com/SergeyShk/enMorph/blob/master/docs/cli.md) pages.
 
 ## Development
 
