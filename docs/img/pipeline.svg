@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 444" width="880" height="444" font-family="Roboto, Source Sans Pro, Arial, sans-serif" role="img">
+<rect width="880" height="444" rx="12" fill="white"/>
+<text x="20.0" y="30.0" font-size="15" fill="#2e7d32" font-weight="bold" text-anchor="start">1. Sentence</text>
+<text x="20.0" y="62.0" font-size="22" fill="#212121" text-anchor="start">They can fish.</text>
+<text x="20.0" y="104.0" font-size="15" fill="#2e7d32" font-weight="bold" text-anchor="start">2. The dictionary gives every analysis of every word and its frequency</text>
+<text x="125.0" y="136.0" font-size="19" fill="#212121" font-weight="bold" text-anchor="middle">They</text>
+<rect x="28.0" y="150" width="194" height="42" rx="6" fill="white" stroke="#66bb6a" stroke-width="1.5"/>
+<text x="125.0" y="168.0" font-size="15" fill="#212121" text-anchor="middle">they · 0.86</text>
+<text x="125.0" y="185.0" font-size="12" fill="#6b6b6b" text-anchor="middle">pronoun, plural</text>
+<rect x="28.0" y="198" width="194" height="42" rx="6" fill="white" stroke="#66bb6a" stroke-width="1.5"/>
+<text x="125.0" y="216.0" font-size="15" fill="#212121" text-anchor="middle">They · 0.14</text>
+<text x="125.0" y="233.0" font-size="12" fill="#6b6b6b" text-anchor="middle">name, singular</text>
+<rect x="28.0" y="246" width="194" height="42" rx="6" fill="white" stroke="#66bb6a" stroke-width="1.5"/>
+<text x="125.0" y="264.0" font-size="15" fill="#212121" text-anchor="middle">they · &lt;0.01</text>
+<text x="125.0" y="281.0" font-size="12" fill="#6b6b6b" text-anchor="middle">noun, singular</text>
+<text x="125.0" y="300.0" font-size="13" fill="#6b6b6b" text-anchor="middle">+ 6</text>
+<text x="335.0" y="136.0" font-size="19" fill="#212121" font-weight="bold" text-anchor="middle">can</text>
+<rect x="238.0" y="150" width="194" height="42" rx="6" fill="white" stroke="#66bb6a" stroke-width="1.5"/>
+<text x="335.0" y="168.0" font-size="15" fill="#212121" text-anchor="middle">can · 0.99</text>
+<text x="335.0" y="185.0" font-size="12" fill="#6b6b6b" text-anchor="middle">auxiliary</text>
+<rect x="238.0" y="198" width="194" height="42" rx="6" fill="white" stroke="#66bb6a" stroke-width="1.5"/>
+<text x="335.0" y="216.0" font-size="15" fill="#212121" text-anchor="middle">can · 0.01</text>
+<text x="335.0" y="233.0" font-size="12" fill="#6b6b6b" text-anchor="middle">noun, singular</text>
+<rect x="238.0" y="246" width="194" height="42" rx="6" fill="white" stroke="#66bb6a" stroke-width="1.5"/>
+<text x="335.0" y="264.0" font-size="15" fill="#212121" text-anchor="middle">Can · &lt;0.01</text>
+<text x="335.0" y="281.0" font-size="12" fill="#6b6b6b" text-anchor="middle">name, singular</text>
+<text x="335.0" y="300.0" font-size="13" fill="#6b6b6b" text-anchor="middle">+ 10</text>
+<text x="545.0" y="136.0" font-size="19" fill="#212121" font-weight="bold" text-anchor="middle">fish</text>
+<rect x="448.0" y="150" width="194" height="42" rx="6" fill="white" stroke="#66bb6a" stroke-width="1.5"/>
+<text x="545.0" y="168.0" font-size="15" fill="#212121" text-anchor="middle">fish · 0.57</text>
+<text x="545.0" y="185.0" font-size="12" fill="#6b6b6b" text-anchor="middle">noun, singular</text>
+<rect x="448.0" y="198" width="194" height="42" rx="6" fill="white" stroke="#66bb6a" stroke-width="1.5"/>
+<text x="545.0" y="216.0" font-size="15" fill="#212121" text-anchor="middle">fish · 0.25</text>
+<text x="545.0" y="233.0" font-size="12" fill="#6b6b6b" text-anchor="middle">noun, plural</text>
+<rect x="448.0" y="246" width="194" height="42" rx="6" fill="white" stroke="#66bb6a" stroke-width="1.5"/>
+<text x="545.0" y="264.0" font-size="15" fill="#212121" text-anchor="middle">Fish · 0.13</text>
+<text x="545.0" y="281.0" font-size="12" fill="#6b6b6b" text-anchor="middle">name, singular</text>
+<text x="545.0" y="300.0" font-size="13" fill="#6b6b6b" text-anchor="middle">+ 8</text>
+<text x="755.0" y="136.0" font-size="19" fill="#212121" font-weight="bold" text-anchor="middle">.</text>
+<rect x="658.0" y="150" width="194" height="42" rx="6" fill="white" stroke="#66bb6a" stroke-width="1.5"/>
+<text x="755.0" y="168.0" font-size="15" fill="#212121" text-anchor="middle">. · 1.00</text>
+<text x="755.0" y="185.0" font-size="12" fill="#6b6b6b" text-anchor="middle">punctuation</text>
+<text x="20.0" y="334.0" font-size="15" fill="#2e7d32" font-weight="bold" text-anchor="start">3. The context model chooses the analysis by the neighboring words</text>
+<text x="125.0" y="366.0" font-size="19" fill="#212121" font-weight="bold" text-anchor="middle">They</text>
+<rect x="28.0" y="380" width="194" height="42" rx="6" fill="#2e7d32"/>
+<text x="125.0" y="398.0" font-size="15" fill="white" font-weight="bold" text-anchor="middle">they</text>
+<text x="125.0" y="415.0" font-size="12" fill="white" text-anchor="middle">pronoun, plural</text>
+<text x="335.0" y="366.0" font-size="19" fill="#212121" font-weight="bold" text-anchor="middle">can</text>
+<rect x="238.0" y="380" width="194" height="42" rx="6" fill="#2e7d32"/>
+<text x="335.0" y="398.0" font-size="15" fill="white" font-weight="bold" text-anchor="middle">can</text>
+<text x="335.0" y="415.0" font-size="12" fill="white" text-anchor="middle">auxiliary</text>
+<text x="545.0" y="366.0" font-size="19" fill="#212121" font-weight="bold" text-anchor="middle">fish</text>
+<rect x="448.0" y="380" width="194" height="42" rx="6" fill="#2e7d32"/>
+<text x="545.0" y="398.0" font-size="15" fill="white" font-weight="bold" text-anchor="middle">fish</text>
+<text x="545.0" y="415.0" font-size="12" fill="white" text-anchor="middle">verb, infinitive</text>
+<text x="755.0" y="366.0" font-size="19" fill="#212121" font-weight="bold" text-anchor="middle">.</text>
+<rect x="658.0" y="380" width="194" height="42" rx="6" fill="#2e7d32"/>
+<text x="755.0" y="398.0" font-size="15" fill="white" font-weight="bold" text-anchor="middle">.</text>
+<text x="755.0" y="415.0" font-size="12" fill="white" text-anchor="middle">punctuation</text>
+</svg>
