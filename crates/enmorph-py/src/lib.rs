@@ -954,7 +954,7 @@ impl Analyzer {
     ///     >>> [(analysis.pos, analysis.source) for analysis in morph.analyze("Qzxw")]
     ///     [('PROPN', 'rule')]
     ///     >>> [(analysis.lemma, analysis.source) for analysis in morph.analyze("glorpiest")]
-    ///     [('glorpy', 'guess')]
+    ///     [('glorpy', 'guess'), ('glorpey', 'guess')]
     ///     >>> morph.analyze("qzxw")
     ///     []
     fn analyze(slf: &Bound<'_, Self>, word: &Bound<'_, PyAny>) -> PyResult<Vec<Py<Analysis>>> {

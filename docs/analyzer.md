@@ -75,7 +75,7 @@ Exceptions:
     ```
     [('walk', 'VERB', 0.796), ('walk', 'NOUN', 0.203), ('Walks', 'PROPN', 0.001)]
     [('Qzxw', 'PROPN', 'rule')]
-    [('glorpy', 'ADJ', 'guess')]
+    [('glorpy', 'ADJ', 'guess'), ('glorpey', 'ADJ', 'guess')]
     []
     ```
 
