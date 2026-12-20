@@ -667,6 +667,16 @@ def crafted(data: bytes, at: int, flip: int) -> bytes:
     return bytes(damaged)
 
 
+def test_verify_without_messages(morph, tmp_path, capfd):
+    # verify rejects a damaged automaton with ValueError, without the message of a panic
+    data, path = morph.path.read_bytes(), tmp_path / "crafted.dict"
+    for at, flip in itertools.product(range(22, 30), (0x08, 0x10)):
+        path.write_bytes(crafted(data, at, flip))
+        with contextlib.suppress(ValueError):
+            Analyzer(path, verify=True)
+    assert "panicked" not in capfd.readouterr().err
+
+
 def test_verify(morph, tmp_path):
     assert Analyzer(verify=True).analyze("geese")[0].lemma == "goose"
     # A crafted automaton with a right checksum loads; verify rejects it

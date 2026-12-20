@@ -1409,7 +1409,7 @@ impl Analyzer {
             .detach(|| {
                 let dictionary = enmorph::Dictionary::open(&path)?;
                 if verify {
-                    dictionary.verify()?;
+                    quiet(|| dictionary.verify())?;
                 }
                 Ok(dictionary)
             })
@@ -1590,6 +1590,35 @@ fn untracked(py: Python<'_>, analysis: Analysis) -> PyResult<Py<Analysis>> {
         }
     }
     Ok(object)
+}
+
+thread_local! {
+    /// The panic hook of the module prints nothing in this thread
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` without the message of a panic that it catches, as `verify` catches the panic of a
+/// damaged automaton: the hook of the module keeps the messages of other threads and code
+fn quiet<T>(f: impl FnOnce() -> T) -> T {
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        let default = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !QUIET.with(std::cell::Cell::get) {
+                default(info);
+            }
+        }));
+    });
+    /// Lets the hook print again when `f` ends, by a return or a panic
+    struct Loud;
+    impl Drop for Loud {
+        fn drop(&mut self) {
+            QUIET.with(|quiet| quiet.set(false));
+        }
+    }
+    QUIET.with(|quiet| quiet.set(true));
+    let _loud = Loud;
+    f()
 }
 
 /// Version of the crate as PEP 440 writes it: `0.1.0-dev.12` is `0.1.0.dev12`
