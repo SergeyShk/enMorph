@@ -1272,6 +1272,15 @@ def test_analyze_sentence_by_the_words_around(morph):
     assert first(["Please", "book", "a", "room"], 1) == "VERB"
 
 
+def test_analyze_sentence_in_capitals(morph):
+    # The capitals of a sentence all in capitals are not signs of names
+    words = ["PLEASE", "LET", "US", "KNOW", "IF", "YOU", "WANT", "TO", "COME", "TO", "THE"]
+    words += ["PARTY", "WITH", "US", "."]
+    us = morph.analyze_sentence(words)[-2][0]
+    assert (us.lemma, us.pos) == ("we", "PRON")
+    assert morph.analyze_sentence(["WITH", "US", "."])[1][0].pos == "PROPN"
+
+
 def test_long_sentence_in_context(morph):
     # A sentence longer than a part of the model: every word has its analyses
     words = ["the", "cat", "sees", "the", "dog", "and"] * 100 + ["runs"]

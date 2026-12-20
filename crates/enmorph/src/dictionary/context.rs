@@ -320,11 +320,15 @@ impl Context {
         let din = model.input.cols;
         let mut x = vec![0.0f32; n * din];
         let lead = (words.iter().position(|word| kind(word) != 0)).filter(|_| sentence.first);
+        // The capitals of a sentence all in capitals say nothing of its words
+        let shouted = in_capitals(words);
         let (mut normal, mut key) = (String::new(), String::new());
         for (t, (word, list)) in words.iter().zip(&sentence.analyses).enumerate() {
             let row = &mut x[t * din..(t + 1) * din];
             let (shape_row, rest) = row.split_at_mut(model.shape.cols);
-            shape_row.copy_from_slice(model.shape.row(shape(word, lead == Some(t))));
+            lowercase(word, &mut normal);
+            let form = if shouted { normal.as_str() } else { word };
+            shape_row.copy_from_slice(model.shape.row(shape(form, lead == Some(t))));
             let (mean, rest) = rest.split_at_mut(dc);
             let seen = &list[..list.len().min(model.kmax)];
             for analysis in seen {
@@ -333,7 +337,6 @@ impl Context {
             for value in mean.iter_mut() {
                 *value /= seen.len().max(1) as f32;
             }
-            lowercase(word, &mut normal);
             let (word_row, rest) = rest.split_at_mut(model.word.cols);
             let number = model.words.get(normal.as_str()).copied().unwrap_or(1);
             word_row.copy_from_slice(model.word.row(number as usize));
@@ -468,6 +471,25 @@ fn lowercase(word: &str, out: &mut String) {
     } else {
         out.extend(word.chars().flat_map(char::to_lowercase));
     }
+}
+
+/// Words with letters that a sentence all in capitals has at least: a shorter one is mostly a
+/// heading of names
+const SHOUTED_WORDS: usize = 8;
+
+/// Whether a sentence is all in capitals: no lowercase letter, `SHOUTED_WORDS` words with letters
+/// or more, two of them of several letters
+fn in_capitals(words: &[&str]) -> bool {
+    let (mut cased, mut long) = (0, 0);
+    for word in words {
+        if word.chars().any(char::is_lowercase) {
+            return false;
+        }
+        let letters = word.chars().filter(|c| c.is_alphabetic()).count();
+        cased += usize::from(letters > 0);
+        long += usize::from(letters > 1);
+    }
+    cased >= SHOUTED_WORDS && long >= 2
 }
 
 /// Key of the ending of `n` letters of a word of `letters` letters with the start mark `^`: the
@@ -768,6 +790,15 @@ pub(crate) mod tests {
         for (prob, wanted) in probs.iter().zip([conj, conj, 0.5 - conj, 0.5 - conj]) {
             assert!((prob - wanted).abs() < 1e-6, "{probs:?}");
         }
+    }
+
+    #[test]
+    fn sentences_in_capitals() {
+        let words = |text: &'static str| text.split(' ').collect::<Vec<_>>();
+        assert!(in_capitals(&words("THE CAT SAT ON THE MAT IN MAY .")));
+        assert!(!in_capitals(&words("THE CAT SAT ON THE MAT .")));
+        assert!(!in_capitals(&words("THE CAT SAT ON THE MAT IN may .")));
+        assert!(!in_capitals(&words("A B C D E F G H")));
     }
 
     #[test]
