@@ -1272,6 +1272,30 @@ def test_analyze_sentence_by_the_words_around(morph):
     assert first(["Please", "book", "a", "room"], 1) == "VERB"
 
 
+def test_analyze_sentence_by_the_neighbors(morph):
+    # The analyses that the chosen analyses of the neighbors rule out are left out
+    sentence = morph.analyze_sentence(["It", "'s", "been", "a", "while", "."])
+    assert {(analysis.lemma, analysis.pos) for analysis in sentence[1]} == {("have", "AUX")}
+    assert morph.analyze_sentence(["I", "'d", "seen", "it"])[1][0].lemma == "have"
+    assert morph.analyze_sentence(["I", "'d", "see", "it"])[1][0].lemma == "would"
+    had = morph.analyze_sentence(["He", "'d", "been", "there", "before", "."])[1]
+    assert {analysis.lemma for analysis in had} == {"have"}
+    # Also where the model chose the analysis that fits
+    for adjective in ["happy", "appalled"]:
+        was = morph.analyze_sentence(["I", "was", adjective, "."])[1]
+        assert {(analysis.lemma, analysis.feats["Person"]) for analysis in was} == {("be", "1")}
+        assert abs(sum(analysis.prob for analysis in was) - 1) < 1e-9
+
+
+def test_analyze_sentence_in_capitals(morph):
+    # The capitals of a sentence all in capitals are not signs of names
+    words = ["PLEASE", "LET", "US", "KNOW", "IF", "YOU", "WANT", "TO", "COME", "TO", "THE"]
+    words += ["PARTY", "WITH", "US", "."]
+    us = morph.analyze_sentence(words)[-2][0]
+    assert (us.lemma, us.pos) == ("we", "PRON")
+    assert morph.analyze_sentence(["WITH", "US", "."])[1][0].pos == "PROPN"
+
+
 def test_long_sentence_in_context(morph):
     # A sentence longer than a part of the model: every word has its analyses
     words = ["the", "cat", "sees", "the", "dog", "and"] * 100 + ["runs"]

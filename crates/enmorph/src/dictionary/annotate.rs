@@ -104,9 +104,13 @@ impl Dictionary {
     /// context model of the dictionary, by the probability of their part of speech and features
     /// in the sentence. Analyses that differ only in the lemma or in features the model does not
     /// read (`dog` and `Dog`) share that probability by their probabilities without context and
-    /// keep their order. The first word with a letter or a digit starts the sentence, where a
-    /// capital says nothing of the case of the lemma (`The`, `May`); a sentence longer than
-    /// `SENTENCE_CHUNK` words is analyzed by parts. The model is read on the first call
+    /// keep their order, and a guess also weighs by its probability without context. The analyses
+    /// that the chosen analyses of the neighbors rule out are left out: `'s` before `been` or
+    /// `got` and `'d` before a past participle are only `have` (`it's been`, `I'd seen`), and
+    /// `was` after `I` is of the first person. The first word with a letter or a digit starts the
+    /// sentence, where a capital says nothing of the case of the lemma (`The`, `May`); a sentence
+    /// longer than `SENTENCE_CHUNK` words is analyzed by parts. The model is read on the first
+    /// call
     ///
     /// ```
     /// # #[cfg(feature = "bundled")] {
@@ -176,7 +180,79 @@ impl Dictionary {
         for (number, analyses) in numbers.into_iter().zip(context.rank(pieces)) {
             result[number].extend(analyses);
         }
+        for (words, analyses) in words.iter().zip(&mut result) {
+            self.by_neighbors(words, analyses);
+        }
         Ok(result)
+    }
+
+    /// The analyses in context that the analyses chosen for the next or the previous word rule
+    /// out, which the model does not tell apart: `'s` before `been` and `got` is `has` (`it's
+    /// been`, `there's been`), `'d` before a past participle is `had` (`I'd seen`), not `would`,
+    /// and `was` after `I` is of the first person
+    fn by_neighbors(&self, words: &[&str], analyses: &mut [Vec<Analysis>]) {
+        let tag = |analysis: &Analysis| self.ud_tag(analysis.ud);
+        let pos = |analysis: &Analysis| tag(analysis).map(|tag| tag.pos());
+        let feat = |analysis: &Analysis, name: &str| tag(analysis).and_then(|tag| tag.feat(name));
+        let have = |analysis: &Analysis| analysis.lemma == "have" && pos(analysis) == Some("AUX");
+        for at in 0..analyses.len() {
+            let Some(first) = analyses[at].first() else {
+                continue;
+            };
+            // The next word but adverbs and `not`
+            let next = || {
+                (at + 1..analyses.len()).find(|&next| {
+                    analyses[next]
+                        .first()
+                        .is_none_or(|first| !matches!(pos(first), Some("ADV" | "PART")))
+                })
+            };
+            if matches!(first.lemma.as_str(), "be" | "'s" | "have") && s_clitic(words[at]) {
+                let perfect = next().is_some_and(|next| {
+                    let word = words[next].to_lowercase();
+                    matches!(word.as_str(), "been" | "got" | "gotten")
+                });
+                if perfect {
+                    // The token leaves no `have` after `there` and a noun (`there's been`)
+                    if !analyses[at].iter().any(have) {
+                        let found = self.analyze(words[at]);
+                        if found.iter().any(have) {
+                            analyses[at] = found;
+                        }
+                    }
+                    fit(&mut analyses[at], have);
+                }
+            } else if matches!(first.lemma.as_str(), "would" | "have") && d_clitic(words[at]) {
+                let participle = next().and_then(|next| Some((next, analyses[next].first()?)));
+                if let Some((next, verb)) = participle
+                    && matches!(pos(verb), Some("VERB" | "AUX"))
+                    && feat(verb, "VerbForm") == Some("Part")
+                    && feat(verb, "Tense") == Some("Past")
+                    // `put` and `cut` are also the infinitive after `would`
+                    && !words[next].eq_ignore_ascii_case(&verb.lemma)
+                {
+                    fit(&mut analyses[at], have);
+                }
+            } else if at > 0
+                && first.lemma == "be"
+                && feat(first, "Tense") == Some("Past")
+                && feat(first, "Number") == Some("Sing")
+                && analyses[at - 1].first().is_some_and(|before| {
+                    pos(before) == Some("PRON")
+                        && feat(before, "Person") == Some("1")
+                        && feat(before, "Number") == Some("Sing")
+                        && feat(before, "Case") == Some("Nom")
+                })
+            {
+                let chosen = pos(first);
+                fit(&mut analyses[at], |analysis| {
+                    pos(analysis) == chosen
+                        && analysis.lemma == "be"
+                        && feat(analysis, "Person") == Some("1")
+                        && feat(analysis, "Number") == Some("Sing")
+                });
+            }
+        }
     }
 
     /// The analyses of a host and of the clitic `word` after it in one token that fit the token
@@ -424,6 +500,15 @@ fn s_clitic(word: &str) -> bool {
     matches!(plain.as_str(), "'s" | "s" | "'")
 }
 
+/// Whether a word is the clitic `'d`
+fn d_clitic(word: &str) -> bool {
+    let mut chars = word.chars();
+    let apostrophe = chars
+        .next()
+        .is_some_and(|c| is_apostrophe(c) || c == '\'' || c == '`');
+    apostrophe && matches!((chars.next(), chars.next()), (Some('d' | 'D'), None))
+}
+
 /// Tabs and line breaks, which a line of CoNLL-U cannot hold
 const BREAKS: [char; 8] = [
     '\t', '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
@@ -510,6 +595,69 @@ mod tests {
         let mut fields = Vec::new();
         (dictionary.sentences_fields(&[&[&["That", "'s"]]], false, &mut fields)).unwrap();
         assert_eq!(fields[0].feats, Some("Number=Sing|PronType=Dem"));
+    }
+
+    #[test]
+    fn by_the_neighbors() {
+        let dictionary = Dictionary::bundled().unwrap();
+        // The lemmas and persons of all analyses of a word of a sentence of tokens in context
+        let all = |tokens: &[&[&str]], at: usize| -> Vec<(String, Option<String>)> {
+            let sentence = dictionary.analyze_sentences(&[tokens]).unwrap().remove(0);
+            (sentence[at].iter())
+                .map(|analysis| {
+                    let person = dictionary.ud_tag(analysis.ud).unwrap().feat("Person");
+                    (analysis.lemma.clone(), person.map(str::to_owned))
+                })
+                .collect()
+        };
+        let lemmas = |tokens: &[&[&str]], at: usize| -> Vec<String> {
+            all(tokens, at)
+                .into_iter()
+                .map(|(lemma, _)| lemma)
+                .collect()
+        };
+        // `'s` and `'d` of a perfect are only `have`, also where the token rules it out
+        for (tokens, at) in [
+            (
+                &[&["It", "'s"][..], &["been"], &["a"], &["while"], &["."]][..],
+                1,
+            ),
+            (
+                &[&["There", "'s"], &["been"], &["a"], &["mistake"], &["."]],
+                1,
+            ),
+            (
+                &[&["The"], &["weather", "'s"], &["been"], &["bad"], &["."]],
+                2,
+            ),
+            (&[&["I", "'d"], &["seen"], &["it"], &["."]], 1),
+            (
+                &[&["He", "'d"], &["been"], &["there"], &["before"], &["."]],
+                1,
+            ),
+        ] {
+            let found = lemmas(tokens, at);
+            assert!(
+                found.iter().all(|lemma| lemma == "have"),
+                "{tokens:?}: {found:?}"
+            );
+        }
+        assert_eq!(
+            lemmas(&[&["I", "'d"], &["put"], &["it"], &["."]], 1)[0],
+            "would"
+        );
+        assert_eq!(lemmas(&[&["There", "'s"], &["time"], &["."]], 1)[0], "be");
+        // `was` after `I` is only of the first person
+        for tokens in [
+            &[&["I"][..], &["was"], &["there"], &["."]][..],
+            &[&["I"], &["was"], &["appalled"], &["."]],
+        ] {
+            let found = all(tokens, 1);
+            let first = |(lemma, person): &(String, Option<String>)| {
+                lemma == "be" && person.as_deref() == Some("1")
+            };
+            assert!(found.iter().all(first), "{tokens:?}: {found:?}");
+        }
     }
 
     #[test]

@@ -320,11 +320,15 @@ impl Context {
         let din = model.input.cols;
         let mut x = vec![0.0f32; n * din];
         let lead = (words.iter().position(|word| kind(word) != 0)).filter(|_| sentence.first);
+        // The capitals of a sentence all in capitals say nothing of its words
+        let shouted = in_capitals(words);
         let (mut normal, mut key) = (String::new(), String::new());
         for (t, (word, list)) in words.iter().zip(&sentence.analyses).enumerate() {
             let row = &mut x[t * din..(t + 1) * din];
             let (shape_row, rest) = row.split_at_mut(model.shape.cols);
-            shape_row.copy_from_slice(model.shape.row(shape(word, lead == Some(t))));
+            lowercase(word, &mut normal);
+            let form = if shouted { normal.as_str() } else { word };
+            shape_row.copy_from_slice(model.shape.row(shape(form, lead == Some(t))));
             let (mean, rest) = rest.split_at_mut(dc);
             let seen = &list[..list.len().min(model.kmax)];
             for analysis in seen {
@@ -333,7 +337,6 @@ impl Context {
             for value in mean.iter_mut() {
                 *value /= seen.len().max(1) as f32;
             }
-            lowercase(word, &mut normal);
             let (word_row, rest) = rest.split_at_mut(model.word.cols);
             let number = model.words.get(normal.as_str()).copied().unwrap_or(1);
             word_row.copy_from_slice(model.word.row(number as usize));
@@ -383,7 +386,12 @@ impl Context {
             let shares = self.shares(&list[..seen]);
             let mut scored: Vec<(Analysis, f64)> = list.drain(..seen).zip(shares).collect();
             for (analysis, _) in &mut scored {
-                analysis.prob = f64::from(self.score(&query, analysis));
+                // The model reads the tags of a guess, not the endings it comes from
+                let prior = match analysis.source {
+                    Source::Guess => analysis.prob.max(f64::MIN_POSITIVE).ln(),
+                    _ => 0.0,
+                };
+                analysis.prob = f64::from(self.score(&query, analysis)) + prior;
             }
             for analysis in &mut list {
                 analysis.prob = 0.0;
@@ -396,9 +404,10 @@ impl Context {
     }
 
     /// For every analysis, its part of the probability of the analyses that the model cannot tell
-    /// from it, of one source and of a UD tag of one class, times their number: they differ in the
-    /// lemma or in features the model does not read (`dog` and `Dog`, `'s` of `be` and of `have`),
-    /// and their probability in context goes to them by their probabilities before it
+    /// from it, of one source and of a UD tag of one class: they differ in the lemma or in
+    /// features the model does not read (`dog` and `Dog`, `'s` of `be` and of `have`), and their
+    /// probability in context goes to them by their probabilities before it. A guess is told from
+    /// the others by its probability, which its score has
     fn shares(&self, analyses: &[Analysis]) -> Vec<f64> {
         let key = |analysis: &Analysis| {
             let class = self.class.get(usize::from(analysis.ud)).copied();
@@ -406,14 +415,17 @@ impl Context {
         };
         (analyses.iter())
             .map(|analysis| {
+                if analysis.source == Source::Guess {
+                    return 1.0;
+                }
                 let alike = || (analyses.iter()).filter(|other| key(other) == key(analysis));
                 let (count, total) = alike().fold((0usize, 0.0), |(count, total), other| {
                     (count + 1, total + other.prob)
                 });
                 if total > 0.0 {
-                    count as f64 * analysis.prob / total
+                    analysis.prob / total
                 } else {
-                    1.0
+                    1.0 / count as f64
                 }
             })
             .collect()
@@ -433,20 +445,20 @@ impl Context {
 }
 
 /// Analyses with their scores in `prob` by the score, highest first, with the probabilities of
-/// softmax, each multiplied by its share among the analyses of its score; equal scores keep the
-/// dictionary order
+/// softmax over the groups of analyses the model cannot tell apart, each group once, shared by
+/// the shares of its analyses; equal scores keep the dictionary order
 fn softmax(analyses: &mut [(Analysis, f64)]) {
     analyses.sort_by(|a, b| b.0.prob.total_cmp(&a.0.prob));
     let Some(top) = analyses.first().map(|(analysis, _)| analysis.prob) else {
         return;
     };
     let mut total = 0.0;
-    for (analysis, _) in analyses.iter_mut() {
-        analysis.prob = (analysis.prob - top).exp();
+    for (analysis, share) in analyses.iter_mut() {
+        analysis.prob = (analysis.prob - top).exp() * *share;
         total += analysis.prob;
     }
-    for (analysis, share) in analyses {
-        analysis.prob = analysis.prob / total * *share;
+    for (analysis, _) in analyses {
+        analysis.prob /= total;
     }
 }
 
@@ -459,6 +471,25 @@ fn lowercase(word: &str, out: &mut String) {
     } else {
         out.extend(word.chars().flat_map(char::to_lowercase));
     }
+}
+
+/// Words with letters that a sentence all in capitals has at least: a shorter one is mostly a
+/// heading of names
+const SHOUTED_WORDS: usize = 8;
+
+/// Whether a sentence is all in capitals: no lowercase letter, `SHOUTED_WORDS` words with letters
+/// or more, two of them of several letters
+fn in_capitals(words: &[&str]) -> bool {
+    let (mut cased, mut long) = (0, 0);
+    for word in words {
+        if word.chars().any(char::is_lowercase) {
+            return false;
+        }
+        let letters = word.chars().filter(|c| c.is_alphabetic()).count();
+        cased += usize::from(letters > 0);
+        long += usize::from(letters > 1);
+    }
+    cased >= SHOUTED_WORDS && long >= 2
 }
 
 /// Key of the ending of `n` letters of a word of `letters` letters with the start mark `^`: the
@@ -680,7 +711,8 @@ pub(crate) mod tests {
 
     #[test]
     fn analyses_the_model_cannot_tell_apart() {
-        // Two lemmas of one tag share the probability of the tag by their probabilities before
+        // Two lemmas of one tag share the probability of the tag, counted once, by their
+        // probabilities before
         let dictionary = dictionary(Some(weights(&[("P=PRON", 2.0)])));
         let mut that = dictionary.analyze("that");
         let at = (that.iter())
@@ -710,11 +742,63 @@ pub(crate) mod tests {
             found,
             [("that", "PRON"), ("That", "PRON"), ("that", "SCONJ")]
         );
-        let pron = 2.0f64.exp() / (1.0 + 2.0 * 2.0f64.exp());
+        let pron = 2.0f64.exp() / (1.0 + 2.0f64.exp());
         let probs: Vec<f64> = ranked[0].iter().map(|analysis| analysis.prob).collect();
-        for (prob, wanted) in probs.iter().zip([pron * 1.6, pron * 0.4, 1.0 - 2.0 * pron]) {
+        for (prob, wanted) in probs.iter().zip([pron * 0.8, pron * 0.2, 1.0 - pron]) {
             assert!((prob - wanted).abs() < 1e-6, "{probs:?}");
         }
+    }
+
+    #[test]
+    fn guesses_by_their_probabilities() {
+        // A guess weighs in context with its probability without it
+        let dictionary = dictionary(Some(weights(&[("P=PRON", 2.0)])));
+        let mut guesses = dictionary.analyze("that");
+        for analysis in &mut guesses {
+            analysis.source = Source::Guess;
+            analysis.prob = if pos(&dictionary, analysis) == "PRON" {
+                0.1
+            } else {
+                0.9
+            };
+        }
+        let mut again = guesses.clone();
+        for analysis in &mut again {
+            analysis.lemma = "thatt".into();
+        }
+        guesses.extend(again);
+        let sentence = Sentence {
+            words: vec!["that"],
+            analyses: vec![guesses],
+            first: true,
+        };
+        let ranked = dictionary.context().unwrap().rank(vec![sentence]).remove(0);
+        let found: Vec<(&str, &str)> = (ranked[0].iter())
+            .map(|analysis| (analysis.lemma.as_str(), pos(&dictionary, analysis)))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("that", "SCONJ"),
+                ("thatt", "SCONJ"),
+                ("that", "PRON"),
+                ("thatt", "PRON")
+            ]
+        );
+        let conj = 0.9 / (0.9 + 0.1 * 2.0f64.exp()) / 2.0;
+        let probs: Vec<f64> = ranked[0].iter().map(|analysis| analysis.prob).collect();
+        for (prob, wanted) in probs.iter().zip([conj, conj, 0.5 - conj, 0.5 - conj]) {
+            assert!((prob - wanted).abs() < 1e-6, "{probs:?}");
+        }
+    }
+
+    #[test]
+    fn sentences_in_capitals() {
+        let words = |text: &'static str| text.split(' ').collect::<Vec<_>>();
+        assert!(in_capitals(&words("THE CAT SAT ON THE MAT IN MAY .")));
+        assert!(!in_capitals(&words("THE CAT SAT ON THE MAT .")));
+        assert!(!in_capitals(&words("THE CAT SAT ON THE MAT IN may .")));
+        assert!(!in_capitals(&words("A B C D E F G H")));
     }
 
     #[test]

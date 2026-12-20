@@ -8,7 +8,7 @@ A word such as `book` is a noun or a verb, `can` an auxiliary or a noun, `that` 
 
 ![The probabilities of the analyses of «book» without context and in two sentences](img/choice.svg)
 
-For every token the model reads its shape (case, digits, the start of the sentence), the word, its endings and the analyses the dictionary gives it; a bidirectional LSTM reads the tokens of the sentence in both directions, and every analysis of a token gets a score by the vector of its token, its tags and its source. The probabilities of the analyses of a token are the softmax of the scores. The model does not read lemmas: analyses that differ only in the lemma (`dog` and `Dog`) share the probability of their tags by their probabilities without context.
+For every token the model reads its shape (case, digits, the start of the sentence), the word, its endings and the analyses the dictionary gives it; a bidirectional LSTM reads the tokens of the sentence in both directions, and every analysis of a token gets a score by the vector of its token, its tags and its source. The probabilities of the analyses of a token are the softmax of the scores. The model does not read lemmas: analyses that differ only in the lemma (`dog` and `Dog`) count once in the softmax and share the probability of their tags by their probabilities without context. Nor does it read the ending a guessed analysis comes from, so the score of a guess also has the logarithm of its probability from the paradigm model. In a sentence of eight words or more all in capitals the shape of a token is that of its lower case: such capitals say nothing of names.
 
 ![The context model: from the features of a token to the probabilities of its analyses](img/context.svg)
 
