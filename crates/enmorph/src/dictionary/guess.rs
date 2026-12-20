@@ -87,8 +87,8 @@ impl Dictionary {
     }
 
     /// A word with a hyphen after a lowercase first part whose last part is a name or a decade: an
-    /// adjective or a name (`anti-American`, `pro-Beijing`), a noun (`mid-1980s`); `None` for
-    /// another word
+    /// adjective or a name (`anti-American`, `pro-Beijing`), the plurals of the last part
+    /// (`non-Indians`), a noun (`mid-1980s`); `None` for another word
     fn of_name_or_decade(&self, word: &str) -> Option<Vec<Analysis>> {
         let (head, last) = word.rsplit_once('-')?;
         if head.is_empty()
@@ -109,6 +109,33 @@ impl Dictionary {
         };
         let first = last.chars().next()?;
         if first.is_uppercase() && last.chars().all(char::is_alphabetic) {
+            // A plural keeps the plurals of its last part: `non-Indians` of `non-Indian`
+            let mut plurals: Vec<Analysis> = Vec::new();
+            for analysis in self.analyze(last) {
+                let plural = self.ud.get(analysis.ud).is_some_and(|tag| {
+                    matches!(tag.pos(), "NOUN" | "PROPN")
+                        && matches!(tag.feat("Number"), Some("Plur" | "Ptan"))
+                });
+                let lemma = format!("{head}-{}", analysis.lemma);
+                match plurals
+                    .iter_mut()
+                    .find(|row| (&row.lemma, row.ud) == (&lemma, analysis.ud))
+                {
+                    Some(row) => row.prob += analysis.prob,
+                    None if plural && analysis.entry.is_some() => {
+                        plurals.push(row(lemma, analysis.ud, analysis.prob));
+                    }
+                    None => {}
+                }
+            }
+            let total: f64 = plurals.iter().map(|analysis| analysis.prob).sum();
+            if total > 0.0 {
+                plurals
+                    .iter_mut()
+                    .for_each(|analysis| analysis.prob /= total);
+                plurals.sort_by(|a, b| b.prob.total_cmp(&a.prob));
+                return Some(plurals);
+            }
             let [adjective, name] = NAMED_COMPOUND;
             return Some(vec![
                 row(word.to_owned(), self.rules.adjective(), adjective),
@@ -594,6 +621,11 @@ mod tests {
         assert_eq!(
             summary(&dictionary, "mid-1980s"),
             [("mid-1980s".into(), "mid-1980s".into(), "NOUN".into())]
+        );
+        // A plural keeps the plurals of its last part
+        assert_eq!(
+            summary(&dictionary, "non-Pamen"),
+            [("non-Pamen".into(), "non-Pam".into(), "NOUN".into())]
         );
         // Neither a year nor a part with digits and letters, nor a first part with a capital
         for word in ["mid-2004", "pre-Qz1", "Anti-Qzxw", "q1-Qzxw", "-Qzxw"] {

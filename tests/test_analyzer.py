@@ -794,6 +794,12 @@ def test_words_with_a_hyphen_are_guessed_by_their_last_part(morph):
     assert [(analysis.lemma, analysis.pos) for analysis in morph.analyze("mid-1980s")] == [
         ("mid-1980s", "NOUN")
     ]
+    indians = morph.analyze("non-Indians")[0]
+    assert (indians.lemma, indians.pos, indians.feats) == (
+        "non-Indian",
+        "PROPN",
+        {"Number": "Plur"},
+    )
 
 
 def without_section(data: bytes, number: int) -> bytes:
