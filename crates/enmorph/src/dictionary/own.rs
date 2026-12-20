@@ -123,6 +123,8 @@ struct OwnLexeme {
     stem: u32,
     sample: u32,
     len: u8,
+    /// The stem in the case of the word if it has a capital: `GitHub` is no `Github`
+    cased: Option<Box<str>>,
 }
 
 /// A form of an own word of a key: the form of a table, and the share and the place of that form
@@ -131,12 +133,14 @@ pub(super) struct OwnForm {
     entry: Entry,
     share: f32,
     place: u16,
+    lexeme: u32,
 }
 
 /// A lexeme of an own word as `sample_forms` finds it: the stem of the word, the table and the stem
 /// of the sample, and the forms of the table it takes with the numbers of their endings
 struct OwnSpec {
     stem: String,
+    cased: Option<String>,
     table: u16,
     like: String,
     forms: Vec<(u16, u32)>,
@@ -209,6 +213,7 @@ impl OwnWords {
                         entry,
                         share: form.share,
                         place: form.place,
+                        lexeme: number,
                     });
                 }
             }
@@ -388,6 +393,7 @@ impl Dictionary {
                         stem: own.stems.len() as u32,
                         sample,
                         len: key.bytes().len() as u8,
+                        cased: spec.cased.as_deref().map(Box::from),
                     });
                     own.stems.extend_from_slice(key.bytes());
                 }
@@ -439,6 +445,7 @@ impl Dictionary {
     /// `learned`), but for a variant that is the sample or has features that no main form has
     fn sample_forms(&self, word: &str, sample: Sample<'_>) -> Result<Vec<OwnSpec>, Error> {
         let normal = |text: &str| normalized(text).to_lowercase();
+        let spelled = normalized(word).into_owned();
         let (word, like) = (normal(word), normal(sample.word));
         let capital = |text: &str| text.chars().any(char::is_uppercase);
         let capital_sample = capital(&normalized(sample.word));
@@ -539,8 +546,14 @@ impl Dictionary {
                 .filter(|&(_, suffix)| self.suffixes.get(suffix as usize).is_some())
                 .collect();
             if !forms.is_empty() {
+                // The stem in the case of the word, if lower case gives the same letters
+                let length = lexeme.stem.chars().count();
+                let cased: String = spelled.chars().take(length).collect();
+                let cased =
+                    (cased != lexeme.stem && cased.to_lowercase() == lexeme.stem).then_some(cased);
                 specs.push(OwnSpec {
                     stem: lexeme.stem.to_owned(),
+                    cased,
                     table: entry.table,
                     like: sample_lexeme.stem.to_owned(),
                     forms,
@@ -584,16 +597,29 @@ impl Dictionary {
             } else {
                 scale
             };
-            let Some(analysis) = self.analysis(spelling.clone(), own.entry, share) else {
+            let Some(mut analysis) = self.analysis(spelling.clone(), own.entry, share) else {
                 continue;
             };
-            let repeated = analyses[..known].iter().any(|other| {
+            let cased = (self.own_words.lexemes.get(own.lexeme as usize))
+                .and_then(|lexeme| lexeme.cased.as_deref());
+            if let Some(cased) = cased {
+                let rest: String = (analysis.lemma.to_lowercase().chars())
+                    .skip(cased.chars().count())
+                    .collect();
+                analysis.lemma = format!("{cased}{rest}");
+            }
+            let same = |other: &Analysis| {
                 other.word == analysis.word
                     && other.lemma == analysis.lemma
                     && other.ud == analysis.ud
-            });
-            if !repeated {
-                analyses.push(analysis);
+            };
+            if analyses[..known].iter().any(same) {
+                continue;
+            }
+            // Lexemes of a sample in several cases are one with the case of the word
+            match analyses[known..].iter_mut().find(|other| same(other)) {
+                Some(other) => other.prob += analysis.prob,
+                None => analyses.push(analysis),
             }
         }
         let sum: f64 = analyses.iter().map(|analysis| analysis.prob).sum();

@@ -1137,6 +1137,21 @@ def test_the_case_of_a_sample_chooses_its_lexemes():
     assert own.analyze("zorkland")[0].lemma == "Zorkland"
 
 
+def test_an_own_word_keeps_its_case():
+    # A capital inside the word stays in the lemma, in every case of the form
+    own = Analyzer(words={"GitHub": ("London", "PROPN"), "iPhone": ("dog", "NOUN")})
+    for word, lemma in [("GitHub", "GitHub"), ("github", "GitHub"), ("IPHONES", "iPhone")]:
+        assert own.analyze(word)[0].lemma == lemma, word
+    assert {analysis.lemma for analysis in own.analyze("iPhone")[0].forms()} == {"iPhone"}
+    # A sample with lexemes in several cases gives one analysis
+    openai = Analyzer(words={"OpenAI": ("NASA", "PROPN")}).analyze("OpenAI")
+    assert (openai[0].lemma, openai[0].feats) == ("OpenAI", {"Number": "Sing"})
+    assert openai[0].prob > 0.99
+    # An own word that the dictionary has in its case adds nothing
+    ipados = Analyzer(words={"iPadOS": ("London", "PROPN")}).analyze("iPadOS")
+    assert [(analysis.lemma, analysis.prob) for analysis in ipados] == [("iPadOS", 1.0)]
+
+
 def test_own_word_as_a_sample_of_another():
     own = Analyzer(words={"glog": ("blog", "VERB"), "zlog": "glog"})
     assert own.analyze("zlogged")[0].lemma == "zlog"

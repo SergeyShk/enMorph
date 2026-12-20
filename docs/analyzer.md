@@ -290,7 +290,7 @@ The parameter `words` adds words that the dictionary does not have. Each word co
 
 - The word takes the forms of the lexemes of its sample with their features, order and shares, and the stem of the sample is its own: `{"doomspend": ("spend", "VERB")}` gives `doomspends`, `doomspent` and `doomspending`.
 - A sample with lexemes of several parts of speech needs the part of speech, a UD tag in capitals, in a pair: `("spend", "VERB")`; the pair may be a list, and several parts of speech are separated by commas: `("round", "ADJ,NOUN")`. An empty part of speech is none.
-- The case of the sample chooses among its lexemes: `boomer` is the noun, `Boomer` the noun and the name with a capital. A name keeps the case of its sample: `{"zorkland": "England"}` gives `Zorkland`.
+- The case of the sample chooses among its lexemes: `boomer` is the noun, `Boomer` the noun and the name with a capital. A name keeps the case of its sample: `{"zorkland": "England"}` gives `Zorkland`; a word with a capital keeps its own case, in every case of the form: `{"GitHub": ("London", "PROPN")}` gives `GitHub` for `github` too.
 - The word takes the endings of its sample, so the sample is a word of the same part of speech with the same ending: `{"zouse": ("mouse", "NOUN")}` gives `zice`.
 - A sample may be an own word given earlier: `{"doomspend": ("spend", "VERB"), "gloomspend": "doomspend"}`.
 - The word takes the forms of its sample in use: neither archaic or nonstandard forms nor other spellings of the same features.
