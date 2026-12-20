@@ -530,6 +530,12 @@ def test_analyzer_pickle(morph, tmp_path):
     path.write_bytes(morph.path.read_bytes())
     explicit = pickle.loads(pickle.dumps(Analyzer(path)))
     assert explicit.path == path
+    assert Analyzer(path).__reduce__()[1] == (path, False)
+    # The dictionary of the package is kept without its path: another environment takes its own
+    assert Analyzer().__reduce__()[1] == (None, False)
+    assert pickle.loads(pickle.dumps(Analyzer(verify=True))).path == morph.path
+    # A pickle with the path of the dictionary of the package loads as before
+    assert enmorph._enmorph._analyzer(morph.path).path == morph.path
 
 
 def test_analyzer_repr_and_path(morph, tmp_path):

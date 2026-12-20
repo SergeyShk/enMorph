@@ -1258,14 +1258,16 @@ impl Analyzer {
     }
 
     /// Pickle keeps the path, the check and the own words: the dictionary is loaded again from the
-    /// file
+    /// file. The dictionary of the package is kept without its path: another environment takes its
+    /// own
     fn __reduce__<'py>(
         slf: &Bound<'py, Self>,
     ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyTuple>)> {
         let py = slf.py();
         let restore = restorer(py, &RESTORE_ANALYZER, "_analyzer")?;
         let this = slf.get();
-        let (path, verified) = (this.path.clone(), this.verified);
+        let path = (this.path != default_path(py)?).then(|| this.path.clone());
+        let verified = this.verified;
         let state = match this.words.is_empty() {
             true => (path, verified).into_pyobject(py)?,
             false => (path, verified, Analyzer::words_text(slf)?).into_pyobject(py)?,
@@ -1274,12 +1276,13 @@ impl Analyzer {
     }
 }
 
-/// Restores an analyzer from pickle; an analyzer with own words that the process has is taken
+/// Restores an analyzer from pickle, of the dictionary of the package without a path; an analyzer
+/// with own words that the process has is taken
 #[pyfunction]
 #[pyo3(signature = (path, verify=false, words=None))]
 fn _analyzer(
     py: Python<'_>,
-    path: PathBuf,
+    path: Option<PathBuf>,
     verify: bool,
     words: Option<&str>,
 ) -> PyResult<Py<Analyzer>> {
@@ -1288,8 +1291,8 @@ fn _analyzer(
         .transpose()?
         .unwrap_or_default();
     match words.is_empty() {
-        true => Py::new(py, Analyzer::load(py, Some(path), verify)?),
-        false => with_own_words(py, Some(path), verify, words),
+        true => Py::new(py, Analyzer::load(py, path, verify)?),
+        false => with_own_words(py, path, verify, words),
     }
 }
 
