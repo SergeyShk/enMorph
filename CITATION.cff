@@ -11,6 +11,7 @@ date-released: 2026-12-20
 repository-code: "https://github.com/SergeyShk/enMorph"
 url: "https://sergeyshk.github.io/enMorph/"
 license: MIT
+doi: 10.5281/zenodo.25465590
 keywords:
   - english
   - nlp
