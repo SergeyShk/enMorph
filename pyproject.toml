@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "enmorph"
-version = "0.1.0.dev10"
+version = "0.1.0"
 description = "Fast English morphological analyzer written in Rust with a Python API"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -48,7 +48,7 @@ enmorph = "enmorph.__main__:main"
 [project.urls]
 Homepage = "https://github.com/SergeyShk/enMorph"
 Repository = "https://github.com/SergeyShk/enMorph"
-Documentation = "https://github.com/SergeyShk/enMorph/tree/master/docs"
+Documentation = "https://sergeyshk.github.io/enMorph/"
 Issues = "https://github.com/SergeyShk/enMorph/issues"
 Changelog = "https://github.com/SergeyShk/enMorph/releases"
 

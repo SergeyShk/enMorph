@@ -4,9 +4,6 @@
 
 **enMorph** is a morphological analyzer of English: a Rust core with a Python API. For a word form the analyzer finds its analyses in a dictionary built from Wiktionary - the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features - orders them by probability, chooses among them by the sentence and builds the forms of the word: plurals, verb forms and degrees of comparison.
 
-!!! warning "Work in progress"
-    Versions `0.1.0.devN` are published on TestPyPI; before 1.0 the API may change between versions.
-
 ## Features
 
 <div class="grid cards" markdown>
@@ -77,10 +74,10 @@ The dictionary gives every analysis of every word with its frequency, and a smal
 
 ## Installation
 
-Python 3.11 or newer is required. Pre-release versions are published only on TestPyPI:
+Python 3.11 or newer is required:
 
 ``` bash
-pip install --index-url https://test.pypi.org/simple/ --pre enmorph
+pip install enmorph
 ```
 
 Prebuilt wheels and building from source are described on the [Installation](installation.md) page.

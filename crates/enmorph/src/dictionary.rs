@@ -440,14 +440,9 @@ impl Dictionary {
             return Vec::new();
         };
         let taken = self.taken(analysis);
-        // The forms of a lexeme share its lemma, in the case of an own word too
         (0..lexeme.cells.len())
             .filter(|&form| self.takes_form(&lexeme, form, taken))
-            .filter_map(|form| self.form(&lexeme, form, analysis.source))
-            .map(|form| Analysis {
-                lemma: analysis.lemma.clone(),
-                ..form
-            })
+            .filter_map(|form| self.form(&lexeme, form, analysis))
             .collect()
     }
 
@@ -590,10 +585,7 @@ impl Dictionary {
         if cell(best) & OLD != 0 && own & OLD == 0 {
             return None;
         }
-        (self.form(&lexeme, best, analysis.source)).map(|form| Analysis {
-            lemma: analysis.lemma.clone(),
-            ..form
-        })
+        self.form(&lexeme, best, analysis)
     }
 
     /// Lexeme of the word form `word`, the form `entry` of a table
@@ -613,14 +605,15 @@ impl Dictionary {
         })
     }
 
-    /// Analysis of a form of a lexeme; the forms of a guessed word are guessed too
-    fn form(&self, lexeme: &Lexeme, form: usize, source: Source) -> Option<Analysis> {
+    /// A form of the lexeme of an analysis with the lemma of the analysis, in the case of an own word
+    /// too; the forms of a guessed word are guessed too
+    fn form(&self, lexeme: &Lexeme, form: usize, analysis: &Analysis) -> Option<Analysis> {
         Some(Analysis {
             word: lexeme.spell(&self.suffixes, form)?,
-            lemma: lexeme.lemma(&self.suffixes)?,
+            lemma: analysis.lemma.clone(),
             ud: lexeme.ud(form)?,
             prob: 1.0,
-            source: match source {
+            source: match analysis.source {
                 Source::Guess => Source::Guess,
                 _ => Source::Dictionary,
             },

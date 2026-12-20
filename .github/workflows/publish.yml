@@ -419,7 +419,7 @@ jobs:
         run: uv publish --publish-url https://test.pypi.org/legacy/ --trusted-publishing always dist/*
 
   pypi:
-    # Versions 0.1.0.devN go only to TestPyPI
+    # Versions X.Y.Z.devN go only to TestPyPI
     if: github.event_name == 'push' && !contains(github.ref_name, '.dev')
     needs: testpypi
     runs-on: ubuntu-latest
