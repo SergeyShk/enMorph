@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 781 402" width="781" height="402" font-family="Roboto, Source Sans Pro, Arial, sans-serif" role="img">
+<rect width="781" height="402" rx="12" fill="white"/>
+<text x="30.0" y="34.0" font-size="17" fill="#2e7d32" font-weight="bold" text-anchor="start">Analyses of «book»</text>
+<text x="288.5" y="78.0" font-size="14" fill="#212121" font-weight="bold" text-anchor="middle">no context</text>
+<text x="463.5" y="78.0" font-size="14" fill="#212121" font-weight="bold" text-anchor="middle">Please book a room.</text>
+<text x="638.5" y="78.0" font-size="14" fill="#212121" font-weight="bold" text-anchor="middle">I read a good book.</text>
+<text x="187.0" y="114.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="end">book</text>
+<text x="187.0" y="132.0" font-size="12" fill="#6b6b6b" text-anchor="end">noun, singular</text>
+<rect x="203" y="94" width="171" height="48" fill="#2e7d32" fill-opacity="0.774"/>
+<text x="288.5" y="124.0" font-size="16" fill="white" font-weight="bold" text-anchor="middle">0.65</text>
+<rect x="205" y="96" width="167" height="44" fill="none" stroke="#212121" stroke-width="3" rx="4"/>
+<rect x="378" y="94" width="171" height="48" fill="#2e7d32" fill-opacity="0.001"/>
+<text x="463.5" y="124.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">&lt;0.01</text>
+<rect x="553" y="94" width="171" height="48" fill="#2e7d32" fill-opacity="1.000"/>
+<text x="638.5" y="124.0" font-size="16" fill="white" font-weight="bold" text-anchor="middle">1.00</text>
+<rect x="555" y="96" width="167" height="44" fill="none" stroke="#212121" stroke-width="3" rx="4"/>
+<text x="187.0" y="166.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="end">book</text>
+<text x="187.0" y="184.0" font-size="12" fill="#6b6b6b" text-anchor="end">verb, infinitive</text>
+<rect x="203" y="146" width="171" height="48" fill="#2e7d32" fill-opacity="0.363"/>
+<text x="288.5" y="176.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">0.18</text>
+<rect x="378" y="146" width="171" height="48" fill="#2e7d32" fill-opacity="0.023"/>
+<text x="463.5" y="176.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">&lt;0.01</text>
+<rect x="553" y="146" width="171" height="48" fill="#2e7d32" fill-opacity="0.001"/>
+<text x="638.5" y="176.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">&lt;0.01</text>
+<text x="187.0" y="218.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="end">Book</text>
+<text x="187.0" y="236.0" font-size="12" fill="#6b6b6b" text-anchor="end">name, singular</text>
+<rect x="203" y="198" width="171" height="48" fill="#2e7d32" fill-opacity="0.187"/>
+<text x="288.5" y="228.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">0.06</text>
+<rect x="378" y="198" width="171" height="48" fill="#2e7d32" fill-opacity="0.000"/>
+<text x="463.5" y="228.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">&lt;0.01</text>
+<rect x="553" y="198" width="171" height="48" fill="#2e7d32" fill-opacity="0.003"/>
+<text x="638.5" y="228.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">&lt;0.01</text>
+<text x="187.0" y="270.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="end">book</text>
+<text x="187.0" y="288.0" font-size="12" fill="#6b6b6b" text-anchor="end">verb, imperative</text>
+<rect x="203" y="250" width="171" height="48" fill="#2e7d32" fill-opacity="0.123"/>
+<text x="288.5" y="280.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">0.03</text>
+<rect x="378" y="250" width="171" height="48" fill="#2e7d32" fill-opacity="0.999"/>
+<text x="463.5" y="280.0" font-size="16" fill="white" font-weight="bold" text-anchor="middle">1.00</text>
+<rect x="380" y="252" width="167" height="44" fill="none" stroke="#212121" stroke-width="3" rx="4"/>
+<rect x="553" y="250" width="171" height="48" fill="#2e7d32" fill-opacity="0.000"/>
+<text x="638.5" y="280.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">&lt;0.01</text>
+<text x="187.0" y="322.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="end">book</text>
+<text x="187.0" y="340.0" font-size="12" fill="#6b6b6b" text-anchor="end">verb, present, singular</text>
+<rect x="203" y="302" width="171" height="48" fill="#2e7d32" fill-opacity="0.126"/>
+<text x="288.5" y="332.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">0.03</text>
+<rect x="378" y="302" width="171" height="48" fill="#2e7d32" fill-opacity="0.005"/>
+<text x="463.5" y="332.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">&lt;0.01</text>
+<rect x="553" y="302" width="171" height="48" fill="#2e7d32" fill-opacity="0.000"/>
+<text x="638.5" y="332.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">&lt;0.01</text>
+<text x="30.0" y="382.0" font-size="13" fill="#6b6b6b" text-anchor="start">Probabilities: without context - the frequencies of the dictionary, in a sentence - the context model</text>
+</svg>
