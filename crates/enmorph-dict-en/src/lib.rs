@@ -1,5 +1,6 @@
 //! English dictionary for the enMorph morphological analyzer: the English entries of the English
-//! Wiktionary and the treebank UD English EWT in the format of enMorph, licensed under CC BY-SA 4.0
+//! Wiktionary and the treebank UD English EWT in the format of enMorph, with a context model also
+//! trained on the open genres of UD English GUM, licensed under CC BY-SA 4.0
 //!
 //! The crate `enmorph` loads the dictionary: `enmorph::Dictionary::bundled()`
 

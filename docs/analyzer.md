@@ -51,7 +51,7 @@ The object keeps the absolute dictionary path in `path` of type `Path`, read-onl
 analyze(word)
 ```
 
-Analyses of the word form, the most probable first; the probabilities sum to 1. The dictionary finds a word in any case and as written otherwise: `cafe` is not `café`, while the typographic apostrophe `’` is read as `'`. The case changes the order: `apple` is first the fruit, `May` the month, `US` the country. A word in lower case or with a lowercase part before a hyphen that the dictionary does not have is [guessed](analysis.md#guess); a token that nothing analyzes, such as `qzxw`, has no analyses.
+Analyses of the word form, the most probable first; the probabilities sum to 1. The dictionary finds a word in any case and as written otherwise: `cafe` is not `café`, while the typographic apostrophe `’` is read as `'`. The case changes the order: `apple` is first the fruit, `May` the month, `US` the country. A contraction is given by its words, as the segmenter splits it: `do` and `n't`, not `don't`; a text is analyzed with [`annotate`](#annotate) or the [command](cli.md). A word in lower case or with a lowercase part before a hyphen that the dictionary does not have is [guessed](analysis.md#guess); a token that nothing analyzes, such as `qzxw`, has no analyses.
 
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |
@@ -127,7 +127,7 @@ Exceptions:
 lemmatize(words)
 ```
 
-Lemmas of the most probable analyses of the word forms; a word without analyses comes back in lower case. Equal lemmas are one string object, so the lemmas of a large text take little memory; the method releases the GIL.
+Lemmas of the most probable analyses of the word forms, given as with [`analyze`](#analyze) (`do` and `n't` of `don't`); a word without analyses comes back in lower case. Equal lemmas are one string object, so the lemmas of a large text take little memory; the method releases the GIL.
 
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |
@@ -241,7 +241,7 @@ The command [`enmorph`](cli.md) analyzes files and the standard input in the sam
 is_known(word)
 ```
 
-Whether the dictionary has the word form; as with `analyze`, case does not matter. [Own words](#words) count, the rules and guesses do not: `1,000` and `glorpiest` have analyses, but the dictionary does not have them.
+Whether the dictionary has the word form; as with `analyze`, case does not matter. [Own words](#words) count, the rules and guesses do not: `1,000`, `7th` and `glorpiest` have analyses, but not of the dictionary.
 
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |

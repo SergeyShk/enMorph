@@ -731,7 +731,7 @@ fn dictionary_path(py: Python<'_>, path: Option<PathBuf>) -> PyResult<PathBuf> {
 ///     "May" the month. Other words in lower case or with a lowercase part before a hyphen are
 ///     guessed. The dictionary is loaded once when the analyzer is
 ///     created; an analyzer can be used from several threads, and pickle loads it again from the
-///     same file
+///     same file, the dictionary of the package from the package where it is loaded
 ///
 /// Arguments:
 ///     path (str | os.PathLike | None): Path to a dictionary file; by default the dictionary of the
@@ -934,7 +934,8 @@ impl Analyzer {
     /// Description:
     ///     A token that the dictionary does not have gets the analyses of the rules; a word in
     ///     lower case or with a lowercase part before a hyphen that they do not fit is guessed: by
-    ///     its last part after a hyphen or by the dictionary words with its ending
+    ///     its last part after a hyphen or by the dictionary words with its ending. A contraction
+    ///     is given by its words, as anySeg splits it: "do" and "n't", not "don't"
     ///
     /// Arguments:
     ///     word (str): The word form
@@ -1020,7 +1021,8 @@ impl Analyzer {
     ///
     /// Description:
     ///     The lemma of the first analysis; a word without analyses comes back in lower case. The
-    ///     analysis goes without the GIL
+    ///     words are given as with analyze ("do" and "n't" of "don't"). The analysis goes without
+    ///     the GIL
     ///
     /// Arguments:
     ///     words (Iterable[str]): The word forms
