@@ -500,7 +500,8 @@ def entry_rows(
         (`ran` of `run`); a sense with `alt_of` makes the word a lemma that spells another word
         (`sympathise` of `sympathize`), any other sense a lemma of its own. The forms of the
         table belong to an entry with a sense of either kind, of the kind of its senses, though
-        archaic senses leave the words of a table without tags in use (`consist`). A numeral
+        archaic senses leave the words of a table without tags in use (`consist`), unless they
+        only spell another word (`speake`). A numeral
         with a plural is also a noun (`thousands`), whose singular is the numeral. A modal verb
         is left out (`is_modal`), misspellings and verb forms of shifted tags too (`misshapen`)
 
@@ -531,6 +532,7 @@ def entry_rows(
     conjugated = any("infinitive" in tags for _, tags in forms)
     kinds = set()
     headwords: dict[str, str] = {}
+    respelled = True
     for sense in entry["senses"]:
         tags = set(sense["tags"])
         if "misspelling" in tags:
@@ -544,6 +546,7 @@ def entry_rows(
             continue
         kind = kind_of(tags, "variant" if sense["alt_of"] else "_")
         kinds.add(kind)
+        respelled = respelled and bool(sense["alt_of"] and tags & OLD)
         if pos == "VERB" and conjugated:
             continue
         # `third` is an ordinal adjective and a fractional noun
@@ -553,7 +556,8 @@ def entry_rows(
             headwords[feats] = better(kind, headwords.get(feats, kind))
     if not kinds:
         return
-    used = any(form_kind(tags) == "_" for _, _, tags in table)
+    # An older spelling of another word keeps its table old (`speake` of `speak`)
+    used = not respelled and any(form_kind(tags) == "_" for _, _, tags in table)
     for feats, kind in headwords.items():
         yield word, pos, form, feats, in_use(kind, used), start, None
     lexeme = in_use(min(kinds, key=KINDS.index), used)

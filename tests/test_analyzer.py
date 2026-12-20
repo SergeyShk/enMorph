@@ -354,6 +354,8 @@ def test_an_unseen_old_analysis_gives_way_to_another_word(morph):
     # founded is no old participle of find, bee no old form of be
     assert morph.lemmatize(["founded", "bee"]) == ["found", "bee"]
     assert ("be", "VERB") in {(a.lemma, a.pos) for a in morph.analyze("bee")}
+    # An initialism, a name or an older spelling (`laye`) is no word in use
+    assert morph.lemmatize(["pled", "dost", "layed"]) == ["plead", "do", "lay"]
 
 
 def test_sources(morph):

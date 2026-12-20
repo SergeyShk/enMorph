@@ -15,7 +15,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use enmorph::{Builder, Error};
-use frequencies::{Counts, Row, Spellings};
+use frequencies::{Counts, Row, Spellings, Usage};
 
 fn read(path: &Path) -> Result<String, Error> {
     fs::read_to_string(path).map_err(|err| Error::Build(format!("{}: {err}", path.display())))
@@ -260,7 +260,7 @@ fn build(
     let lexemes = export.join("lexemes.tsv");
     let table = read(&lexemes)?;
     // The rows of every form for its counts, a tuple a row: a map of vectors takes much more
-    let mut forms: Vec<(&str, Row, bool)> = Vec::new();
+    let mut forms: Vec<(&str, Row, Usage)> = Vec::new();
     for (number, line) in table.lines().enumerate() {
         let at = |err| at_line(&lexemes, number, err);
         let fields: Vec<&str> = line.split('\t').collect();
@@ -299,9 +299,14 @@ fn build(
         }
         let row = Row { lemma, pos, feats };
         spellings.add_form(form, row);
-        // Nonstandard lemmas are in use (`Daddy`), their forms of inflection are not
-        let old = kind == "old" || (kind == "nonstandard" && form != lemma.to_lowercase());
-        forms.push((form, row, old));
+        // A nonstandard lemma keeps its share (`Daddy`), its forms of inflection do not
+        let usage = match kind {
+            "old" => Usage::Old,
+            "nonstandard" if form != lemma.to_lowercase() => Usage::Old,
+            "_" if !lemma.chars().any(char::is_uppercase) => Usage::Main,
+            _ => Usage::Other,
+        };
+        forms.push((form, row, usage));
     }
     if forms.is_empty() {
         return Err(Error::Build(format!("{}: no rows", lexemes.display())));
@@ -323,8 +328,8 @@ fn build(
         if !counts.seen(form) {
             counts.borrow(form, &rows, &spellings);
         }
-        let old: Vec<bool> = group.iter().map(|&(.., old)| old).collect();
-        let ranked = counts.rank_in_use(form, &rows, &old);
+        let usage: Vec<Usage> = group.iter().map(|&(.., usage)| usage).collect();
+        let ranked = counts.rank_in_use(form, &rows, &usage);
         for (place, row) in ranked.rows.iter().enumerate() {
             let probability = ranked.probabilities.as_ref().map(|values| values[place]);
             builder.place(
