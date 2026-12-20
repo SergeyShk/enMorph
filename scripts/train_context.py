@@ -529,7 +529,8 @@ class Vocabulary:
 
 def featurize(part: Part, vocab: Vocabulary) -> dict[str, np.ndarray]:
     """Features of the words and analyses of a part: the analyses of word `i` are rows
-    `off[i]:off[i + 1]`"""
+    `off[i]:off[i + 1]`; `prior` is what the analyzer adds to the score of an analysis
+    (`prior`)"""
     first = starts(part.forms, part.sent_off)
     words = [normal(form) for form in part.forms]
     rows = [c for found in part.candidates for c in found]
@@ -540,16 +541,25 @@ def featurize(part: Part, vocab: Vocabulary) -> dict[str, np.ndarray]:
         "off": part.off,
         "set": np.array([vocab.tag_set(c[0], c[2]) for c in rows], dtype=np.int64),
         "source": np.array([SOURCE[c[3]] for c in rows], dtype=np.int64),
+        "prior": np.array([prior(c) for c in rows], dtype=np.float32),
         "right": part.right,
         "sent_off": part.sent_off,
     }
+
+
+def prior(candidate: Candidate) -> float:
+    """What the analyzer adds to the score of an analysis: the model reads the tags of a guess,
+    not the endings it comes from, and the score of a guess has the logarithm of its probability
+    without context"""
+    _, _, _, source, prob = candidate
+    return math.log(max(prob, sys.float_info.min)) if source == "guess" else 0.0
 
 
 def merge(parts: list[dict[str, np.ndarray]]) -> dict[str, np.ndarray]:
     """Features of several parts as one: rows of analyses and sentences are shifted"""
     out = {
         key: np.concatenate([f[key] for f in parts])
-        for key in ("word", "suffix", "shape", "set", "source", "right")
+        for key in ("word", "suffix", "shape", "set", "source", "prior", "right")
     }
     words = np.cumsum([0] + [len(f["word"]) for f in parts])
     rows = np.cumsum([0] + [len(f["set"]) for f in parts])
@@ -675,6 +685,7 @@ def batch(
         "cmask": cmask,
         "set": f["set"][c],
         "source": f["source"][c],
+        "prior": f["prior"][c],
         "right": f["right"][c] & cmask,
     }
     tensors = {
@@ -691,7 +702,7 @@ def predict(model: Model, f: dict[str, np.ndarray], device: torch.device) -> np.
     chosen = np.full(len(f["word"]), -1)
     for sents in batches(f, 4000, None):
         x, tok, rows = batch(f, sents, device)
-        best = model(x).argmax(-1).cpu().numpy()
+        best = (model(x) + x["prior"]).argmax(-1).cpu().numpy()
         valid = tok >= 0
         chosen[tok[valid]] = np.take_along_axis(rows, best[..., None], -1)[..., 0][valid]
     return chosen
@@ -973,9 +984,10 @@ def write_check(model: Model, part: Part, f: dict[str, np.ndarray], path: Path) 
     a line per analysis: the number of the sentence and of the word, the word, the part of speech,
     the lemma, the features, the source and the probability; a word without analyses is a line of
     its first three fields. The model cannot tell analyses of one source and of the tags it reads
-    apart: their probability goes to them by their probabilities without context, as in the
-    analyzer. The sentences are of at most 255 words, which the analyzer gives the model whole,
-    every token of one word, as `analyze_sentence` takes them
+    apart: softmax takes each such group once, and its probability goes to them by their
+    probabilities without context, as in the analyzer; a guess is told from the others by its
+    probability (`prior`). The sentences are of at most 255 words, which the analyzer gives the
+    model whole, every token of one word, as `analyze_sentence` takes them
 
     Arguments:
         model (Model): Model
@@ -990,7 +1002,7 @@ def write_check(model: Model, part: Part, f: dict[str, np.ndarray], path: Path) 
     model.eval()
     with torch.no_grad():
         x, tok, _ = batch(f, chosen, torch.device("cpu"))
-        probs = torch.softmax(model.cpu()(x), -1).numpy()
+        logits = model.cpu()(x).double().numpy()
     lines = []
     for b, n in enumerate(lengths[chosen]):
         for i in range(n):
@@ -998,6 +1010,7 @@ def write_check(model: Model, part: Part, f: dict[str, np.ndarray], path: Path) 
             found = part.candidates[t]
             if not found:
                 lines.append(f"{b}\t{i}\t{part.forms[t]}")
+                continue
             # The tags the model reads, as the test of the analyzer compares them
             tags = [
                 "|".join(f"{k}={v}" for k, v in sorted(feats.items()) if k not in LEXICAL) or "_"
@@ -1007,16 +1020,21 @@ def write_check(model: Model, part: Part, f: dict[str, np.ndarray], path: Path) 
                 (pos, tag, source) for (pos, _, _, source, _), tag in zip(found, tags, strict=True)
             ]
             total = Counter[tuple[str, str, str]]()
-            for key, (*_, prior) in zip(keys, found, strict=True):
-                total[key] += prior
+            for key, (*_, prob) in zip(keys, found, strict=True):
+                total[key] += prob
             size = Counter(keys)
-            # Equal probabilities keep the order of the dictionary, as in the analyzer
-            for k in sorted(range(len(found)), key=lambda k: -probs[b, i, k]):
-                pos, lemma, _, source, prior = found[k]
-                key = keys[k]
-                share = size[key] * prior / total[key] if total[key] > 0 else 1.0
+            scores = np.array([logits[b, i, k] + prior(c) for k, c in enumerate(found)])
+            shares = np.ones(len(found))
+            for k, ((*_, source, prob), key) in enumerate(zip(found, keys, strict=True)):
+                if source != "guess":
+                    shares[k] = prob / total[key] if total[key] > 0 else 1 / size[key]
+            probs = np.exp(scores - scores.max()) * shares
+            probs /= probs.sum()
+            # Equal scores keep the order of the dictionary, as in the analyzer
+            for k in sorted(range(len(found)), key=lambda k: -scores[k]):
+                pos, lemma, _, source, _ = found[k]
                 fields = (b, i, part.forms[t], pos, lemma, tags[k], source)
-                lines.append("\t".join(map(str, fields)) + f"\t{probs[b, i, k] * share:.6f}")
+                lines.append("\t".join(map(str, fields)) + f"\t{probs[k]:.6f}")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
