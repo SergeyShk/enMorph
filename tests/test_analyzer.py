@@ -370,6 +370,10 @@ def test_is_known(morph):
     assert morph.is_known("Children")
     assert morph.is_known("mothers-in-law")
     assert not morph.is_known("qzxw")
+    # The rules analyze ordinals and decades in digits in place of the dictionary
+    for word in ["7th", "1980s"]:
+        assert not morph.is_known(word), word
+        assert {analysis.source for analysis in morph.analyze(word)} == {"rule"}
 
 
 def test_analyze_many(morph):

@@ -306,6 +306,12 @@ impl Rules {
         self.0[Tag::Decade as usize]
     }
 
+    /// Whether the rules give a token their analyses in place of those of the dictionary: an
+    /// emoticon, an ordinal or a decade in digits
+    pub fn replace(token: &str) -> bool {
+        readable(token) && (emoticon(token) || ordinal(token) || decade(token))
+    }
+
     /// Analyses of a token, the most probable first: `found` are those of the dictionary; `start` -
     /// the token starts a sentence
     pub fn analyze(
@@ -315,10 +321,7 @@ impl Rules {
         tags: &UdTags,
         start: bool,
     ) -> Vec<Analysis> {
-        // A replacement character is a lost character of the text, not a sign
-        if token.is_empty()
-            || (token.chars()).any(|c| c.is_control() || c.is_whitespace() || c == '\u{FFFD}')
-        {
+        if !readable(token) {
             return found;
         }
         let row = |lemma: &str, tag: Tag, prob: f64| self.row(token, lemma, tag, prob);
@@ -558,6 +561,13 @@ fn capitalized(word: &str) -> String {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => String::new(),
     }
+}
+
+/// Whether the rules read a token: not empty, without control characters and spaces, and without
+/// the replacement character, a lost character of the text rather than a sign
+fn readable(token: &str) -> bool {
+    !token.is_empty()
+        && !(token.chars()).any(|c| c.is_control() || c.is_whitespace() || c == '\u{FFFD}')
 }
 
 /// Whether a token is an emoticon: eyes, maybe a nose and a mouth (`:)`, `;-P`, `:'(`, `:)))`,

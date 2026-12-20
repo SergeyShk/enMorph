@@ -399,7 +399,7 @@ impl Dictionary {
     /// words, not by the rules or a guess
     pub fn is_known(&self, word: &str) -> bool {
         let word = normalized(word);
-        self.lookup(&word).is_some() || self.is_own(&word)
+        (self.lookup(&word).is_some() || self.is_own(&word)) && !Rules::replace(&word)
     }
 
     /// The key of a word and the start of its list of analyses
