@@ -1272,6 +1272,17 @@ def test_analyze_sentence_by_the_words_around(morph):
     assert first(["Please", "book", "a", "room"], 1) == "VERB"
 
 
+def test_analyze_sentence_by_the_neighbors(morph):
+    # The analyses that the chosen analyses of the neighbors rule out are left out
+    sentence = morph.analyze_sentence(["It", "'s", "been", "a", "while", "."])
+    assert {(analysis.lemma, analysis.pos) for analysis in sentence[1]} == {("have", "AUX")}
+    assert morph.analyze_sentence(["I", "'d", "seen", "it"])[1][0].lemma == "have"
+    assert morph.analyze_sentence(["I", "'d", "see", "it"])[1][0].lemma == "would"
+    was = morph.analyze_sentence(["I", "was", "happy", "."])[1]
+    assert {(analysis.lemma, analysis.feats["Person"]) for analysis in was} == {("be", "1")}
+    assert abs(sum(analysis.prob for analysis in was) - 1) < 1e-9
+
+
 def test_analyze_sentence_in_capitals(morph):
     # The capitals of a sentence all in capitals are not signs of names
     words = ["PLEASE", "LET", "US", "KNOW", "IF", "YOU", "WANT", "TO", "COME", "TO", "THE"]
