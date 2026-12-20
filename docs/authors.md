@@ -12,4 +12,14 @@ Bug reports, ideas and pull requests are welcome - [issues](https://github.com/S
 
 ## Citation
 
-The citation metadata is in [CITATION.cff](https://github.com/SergeyShk/enMorph/blob/master/CITATION.cff); GitHub shows it under "Cite this repository".
+If you use **enMorph** in research or software, please cite it with the following BibTeX entry: this helps the project grow and be maintained. The same metadata is in [CITATION.cff](https://github.com/SergeyShk/enMorph/blob/master/CITATION.cff) - GitHub shows it under "Cite this repository". The Concept DOI [10.5281/zenodo.25465590](https://doi.org/10.5281/zenodo.25465590) on Zenodo points to all versions of the library; the DOI of a version is on the page of its release.
+
+```bibtex
+@software{enMorph,
+  author = {Sergey Shkarin},
+  title = {{enMorph, a fast morphological analyzer for English}},
+  year = 2026,
+  doi = {10.5281/zenodo.25465590},
+  url = {https://github.com/SergeyShk/enMorph}
+}
+```
