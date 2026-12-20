@@ -288,10 +288,12 @@ impl Dictionary {
     /// own stem (`doomspend` like `spend` gives `doomspends`, `doomspent`, `doomspending`) and
     /// analyses as a word of the dictionary. The word and the sample are taken as `analyze` takes a
     /// word, but the case of the sample chooses its lexemes if it has lexemes of both (`boomer` is
-    /// not `Boomer`). A sample that is a lemma gives its lexemes of that lemma; the lexemes of one
-    /// part of speech are all taken. A sample may be an own word added before. A dictionary with
-    /// and without own words: `dictionary.clone().with_words(...)`, the copy shares the mapped
-    /// file. Every call builds the lookup of all own words anew: many words are added in one call
+    /// not `Boomer`), and a word with a capital keeps its case in the lemma of every form and every
+    /// case of the form (`GitHub` like `London` is the lemma of `github` too). A sample that is a
+    /// lemma gives its lexemes of that lemma; the lexemes of one part of speech are all taken. A
+    /// sample may be an own word added before. A dictionary with and without own words:
+    /// `dictionary.clone().with_words(...)`, the copy shares the mapped file. Every call builds the
+    /// lookup of all own words anew: many words are added in one call
     ///
     /// ```
     /// # #[cfg(feature = "bundled")] {
