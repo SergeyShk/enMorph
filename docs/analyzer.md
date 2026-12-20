@@ -51,7 +51,7 @@ The object keeps the absolute dictionary path in `path` of type `Path`, read-onl
 analyze(word)
 ```
 
-Analyses of the word form, the most probable first; the probabilities sum to 1. The dictionary finds a word in any case and as written otherwise: `cafe` is not `café`, while the typographic apostrophe `’` is read as `'`. The case changes the order: `apple` is first the fruit, `May` the month, `US` the country. A word in lower case or with a lowercase part before a hyphen that the dictionary does not have is [guessed](analysis.md#guess); a token that nothing analyzes, such as `qzxw`, has no analyses.
+Analyses of the word form, the most probable first; the probabilities sum to 1. The dictionary finds a word in any case and as written otherwise: `cafe` is not `café`, while the typographic apostrophe `’` is read as `'`. The case changes the order: `apple` is first the fruit, `May` the month, `US` the country. A contraction is given by its words, as the segmenter splits it: `do` and `n't`, not `don't`; a text is analyzed with [`annotate`](#annotate) or the [command](cli.md). A word in lower case or with a lowercase part before a hyphen that the dictionary does not have is [guessed](analysis.md#guess); a token that nothing analyzes, such as `qzxw`, has no analyses.
 
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |
@@ -127,7 +127,7 @@ Exceptions:
 lemmatize(words)
 ```
 
-Lemmas of the most probable analyses of the word forms; a word without analyses comes back in lower case. Equal lemmas are one string object, so the lemmas of a large text take little memory; the method releases the GIL.
+Lemmas of the most probable analyses of the word forms, given as with [`analyze`](#analyze) (`do` and `n't` of `don't`); a word without analyses comes back in lower case. Equal lemmas are one string object, so the lemmas of a large text take little memory; the method releases the GIL.
 
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |
@@ -199,7 +199,7 @@ Exceptions:
 annotate(document, *, context=True)
 ```
 
-Fills the columns `lemma`, `upos` and `feats` of the words of a document of the [anySeg](https://sergeyshk.github.io/anySeg/) segmenter with the most probable analysis of every word in the context of its sentence, as [`analyze_sentence`](#analyze_sentence) chooses it, and returns the same document; the earlier values of these columns are replaced. With `context=False` the analyses are ordered as [`analyze`](#analyze) orders them. The segmenter splits contractions and possessives into words, as Universal Dependencies does: `don't` is `do` + `n't`, `Bush's` is `Bush` + `'s`. The words of such a token are analyzed by the token: `do` of `don't` is an auxiliary, `'s` after a pronoun is a verb (`it's`, `there's`), after `let` the pronoun `us` and after a noun a possessive, and the word before a verb is a pronoun (`that` of `that's`). A capital at the start of a sentence says nothing of the case of the lemma: `May` there is first the verb `may`. A word without analyses gets its lower case as the lemma and the part of speech `X`. The method releases the GIL. enMorph does not depend on anySeg: the document is an `anyseg.Document` or an object with the same `column("form")`, `multiword_tokens` (a token has `words`, a word has `index`), `sentences` (a sentence has `words`) and `set_columns`; an object without `sentences` is one sentence.
+Fills the columns `lemma`, `upos` and `feats` of the words of a document of the [anySeg](https://sergeyshk.github.io/anySeg/) segmenter with the analysis of every word that the context model chooses in its sentence, the first of [`analyze_sentence`](#analyze_sentence), and returns the same document; the earlier values of these columns are replaced. With `context=False` the analyses are ordered as [`analyze`](#analyze) orders them. The segmenter splits contractions and possessives into words, as Universal Dependencies does: `don't` is `do` + `n't`, `Bush's` is `Bush` + `'s`. The words of such a token are analyzed by the token: `do` of `don't` is an auxiliary, `'s` after a pronoun is a verb (`it's`, `there's`), after `let` the pronoun `us` and after a noun a possessive, and the word before a verb is a pronoun (`that` of `that's`). A capital at the start of a sentence says nothing of the case of the lemma: `May` there is first the verb `may`. A word without analyses gets its lower case as the lemma and the part of speech `X`. The method releases the GIL. enMorph does not depend on anySeg: the document is an `anyseg.Document` or an object with the same `column("form")`, `multiword_tokens` (a token has `words`, a word has `index`), `sentences` (a sentence has `words`) and `set_columns`; an object without `sentences` is one sentence.
 
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |
@@ -241,7 +241,7 @@ The command [`enmorph`](cli.md) analyzes files and the standard input in the sam
 is_known(word)
 ```
 
-Whether the dictionary has the word form; as with `analyze`, case does not matter. [Own words](#words) count, the rules and guesses do not: `1,000` and `glorpiest` have analyses, but the dictionary does not have them.
+Whether the dictionary has the word form; as with `analyze`, case does not matter. [Own words](#words) count, the rules and guesses do not: `1,000`, `7th` and `glorpiest` have analyses, but not of the dictionary.
 
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |
@@ -290,7 +290,7 @@ The parameter `words` adds words that the dictionary does not have. Each word co
 
 - The word takes the forms of the lexemes of its sample with their features, order and shares, and the stem of the sample is its own: `{"doomspend": ("spend", "VERB")}` gives `doomspends`, `doomspent` and `doomspending`.
 - A sample with lexemes of several parts of speech needs the part of speech, a UD tag in capitals, in a pair: `("spend", "VERB")`; the pair may be a list, and several parts of speech are separated by commas: `("round", "ADJ,NOUN")`. An empty part of speech is none.
-- The case of the sample chooses among its lexemes: `boomer` is the noun, `Boomer` the noun and the name with a capital. A name keeps the case of its sample: `{"zorkland": "England"}` gives `Zorkland`.
+- The case of the sample chooses among its lexemes: `boomer` is the noun, `Boomer` the noun and the name with a capital. A name keeps the case of its sample: `{"zorkland": "England"}` gives `Zorkland`; a word with a capital keeps its own case, in every case of the form: `{"GitHub": ("London", "PROPN")}` gives `GitHub` for `github` too.
 - The word takes the endings of its sample, so the sample is a word of the same part of speech with the same ending: `{"zouse": ("mouse", "NOUN")}` gives `zice`.
 - A sample may be an own word given earlier: `{"doomspend": ("spend", "VERB"), "gloomspend": "doomspend"}`.
 - The word takes the forms of its sample in use: neither archaic or nonstandard forms nor other spellings of the same features.
@@ -316,7 +316,7 @@ A sample that is not in the dictionary, a sample with lexemes of several parts o
 
 ## Threads and processes { #parallel }
 
-One analyzer can be used from several threads. `lemmatize`, `analyze_sentence` and `annotate` release the GIL, so threads speed them up. `analyze_many` creates the analyses as Python objects, so threads speed it up little on any Python, the free-threaded one (3.14t, 3.15t) included: for a large text, `lemmatize` or processes are faster. The analyzer and analyses are pickled, so they work with `multiprocessing` and joblib: processes share the dictionary mapped into memory. A pickled analyzer keeps the absolute path of its dictionary file and its [own words](#words) and loads it again from that file. A pickled analysis keeps the dictionary file of its analyzer for `forms()` and `inflect()`: unpickled analyses share the analyzer of that file in the process, and take the dictionary of the package if the file is gone.
+One analyzer can be used from several threads. `lemmatize`, `analyze_sentence` and `annotate` release the GIL, so threads speed them up. `analyze_many` creates the analyses as Python objects, so threads speed it up little on any Python, the free-threaded one (3.14t, 3.15t) included: for a large text, `lemmatize` or processes are faster. The analyzer and analyses are pickled, so they work with `multiprocessing` and joblib: processes share the dictionary mapped into memory. A pickled analyzer keeps the absolute path of its dictionary file and its [own words](#words) and loads it again from that file; an analyzer of the dictionary of the package takes the dictionary of the package of the process that unpickles it. A pickled analysis keeps the dictionary file of its analyzer for `forms()` and `inflect()`: unpickled analyses share the analyzer of that file in the process, and take the dictionary of the package if the file is gone.
 
 === "Code"
 

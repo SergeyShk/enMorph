@@ -370,6 +370,10 @@ def test_is_known(morph):
     assert morph.is_known("Children")
     assert morph.is_known("mothers-in-law")
     assert not morph.is_known("qzxw")
+    # The rules analyze ordinals and decades in digits in place of the dictionary
+    for word in ["7th", "1980s"]:
+        assert not morph.is_known(word), word
+        assert {analysis.source for analysis in morph.analyze(word)} == {"rule"}
 
 
 def test_analyze_many(morph):
@@ -530,6 +534,12 @@ def test_analyzer_pickle(morph, tmp_path):
     path.write_bytes(morph.path.read_bytes())
     explicit = pickle.loads(pickle.dumps(Analyzer(path)))
     assert explicit.path == path
+    assert Analyzer(path).__reduce__()[1] == (path, False)
+    # The dictionary of the package is kept without its path: another environment takes its own
+    assert Analyzer().__reduce__()[1] == (None, False)
+    assert pickle.loads(pickle.dumps(Analyzer(verify=True))).path == morph.path
+    # A pickle with the path of the dictionary of the package loads as before
+    assert enmorph._enmorph._analyzer(morph.path).path == morph.path
 
 
 def test_analyzer_repr_and_path(morph, tmp_path):
@@ -659,6 +669,16 @@ def crafted(data: bytes, at: int, flip: int) -> bytes:
     damaged[start + 8 + length - at] ^= flip
     damaged[12:16] = zlib.crc32(bytes(damaged[16:])).to_bytes(4, "little")
     return bytes(damaged)
+
+
+def test_verify_without_messages(morph, tmp_path, capfd):
+    # verify rejects a damaged automaton with ValueError, without the message of a panic
+    data, path = morph.path.read_bytes(), tmp_path / "crafted.dict"
+    for at, flip in itertools.product(range(22, 30), (0x08, 0x10)):
+        path.write_bytes(crafted(data, at, flip))
+        with contextlib.suppress(ValueError):
+            Analyzer(path, verify=True)
+    assert "panicked" not in capfd.readouterr().err
 
 
 def test_verify(morph, tmp_path):
@@ -1115,6 +1135,21 @@ def test_the_case_of_a_sample_chooses_its_lexemes():
     own = Analyzer(words={"zqboomer": ("Boomer", "PROPN"), "zorkland": "England"})
     assert own.analyze("zqboomer")[0].lemma == "Zqboomer"
     assert own.analyze("zorkland")[0].lemma == "Zorkland"
+
+
+def test_an_own_word_keeps_its_case():
+    # A capital inside the word stays in the lemma, in every case of the form
+    own = Analyzer(words={"GitHub": ("London", "PROPN"), "iPhone": ("dog", "NOUN")})
+    for word, lemma in [("GitHub", "GitHub"), ("github", "GitHub"), ("IPHONES", "iPhone")]:
+        assert own.analyze(word)[0].lemma == lemma, word
+    assert {analysis.lemma for analysis in own.analyze("iPhone")[0].forms()} == {"iPhone"}
+    # A sample with lexemes in several cases gives one analysis
+    openai = Analyzer(words={"OpenAI": ("NASA", "PROPN")}).analyze("OpenAI")
+    assert (openai[0].lemma, openai[0].feats) == ("OpenAI", {"Number": "Sing"})
+    assert openai[0].prob > 0.99
+    # An own word that the dictionary has in its case adds nothing
+    ipados = Analyzer(words={"iPadOS": ("London", "PROPN")}).analyze("iPadOS")
+    assert [(analysis.lemma, analysis.prob) for analysis in ipados] == [("iPadOS", 1.0)]
 
 
 def test_own_word_as_a_sample_of_another():

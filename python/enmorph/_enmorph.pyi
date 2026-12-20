@@ -62,7 +62,7 @@ def _analysis(
     """Restores an analysis from pickle"""
 
 def _analyzer(
-    path: str | PathLike[str], verify: bool = False, words: str | None = None
+    path: str | PathLike[str] | None, verify: bool = False, words: str | None = None
 ) -> Analyzer:
     """Restores an analyzer from pickle"""
 

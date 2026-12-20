@@ -731,7 +731,7 @@ fn dictionary_path(py: Python<'_>, path: Option<PathBuf>) -> PyResult<PathBuf> {
 ///     "May" the month. Other words in lower case or with a lowercase part before a hyphen are
 ///     guessed. The dictionary is loaded once when the analyzer is
 ///     created; an analyzer can be used from several threads, and pickle loads it again from the
-///     same file
+///     same file, the dictionary of the package from the package where it is loaded
 ///
 /// Arguments:
 ///     path (str | os.PathLike | None): Path to a dictionary file; by default the dictionary of the
@@ -934,7 +934,8 @@ impl Analyzer {
     /// Description:
     ///     A token that the dictionary does not have gets the analyses of the rules; a word in
     ///     lower case or with a lowercase part before a hyphen that they do not fit is guessed: by
-    ///     its last part after a hyphen or by the dictionary words with its ending
+    ///     its last part after a hyphen or by the dictionary words with its ending. A contraction
+    ///     is given by its words, as anySeg splits it: "do" and "n't", not "don't"
     ///
     /// Arguments:
     ///     word (str): The word form
@@ -1020,7 +1021,8 @@ impl Analyzer {
     ///
     /// Description:
     ///     The lemma of the first analysis; a word without analyses comes back in lower case. The
-    ///     analysis goes without the GIL
+    ///     words are given as with analyze ("do" and "n't" of "don't"). The analysis goes without
+    ///     the GIL
     ///
     /// Arguments:
     ///     words (Iterable[str]): The word forms
@@ -1141,10 +1143,10 @@ impl Analyzer {
     /// Analysis of a document of the anySeg segmenter
     ///
     /// Description:
-    ///     Fills the columns lemma, upos and feats of the words of the document with the most
-    ///     probable analysis of every word in the context of its sentence, as analyze_sentence
-    ///     chooses it, and returns the document; with context=False the analyses are ordered as
-    ///     analyze orders them. The first word with a letter or a digit starts its sentence: a
+    ///     Fills the columns lemma, upos and feats of the words of the document with the analysis
+    ///     of every word that the context model chooses in its sentence, the first of
+    ///     analyze_sentence, and returns the document; with context=False the analyses are ordered
+    ///     as analyze orders them. The first word with a letter or a digit starts its sentence: a
     ///     capital there says nothing of the case of the lemma ("The", "May"). The words of a
     ///     multiword token are analyzed by the token: "do" of "don't" is an auxiliary, "'s" after a
     ///     pronoun is a verb, after "let" the pronoun "us" and after a noun a possessive, and
@@ -1258,14 +1260,16 @@ impl Analyzer {
     }
 
     /// Pickle keeps the path, the check and the own words: the dictionary is loaded again from the
-    /// file
+    /// file. The dictionary of the package is kept without its path: another environment takes its
+    /// own
     fn __reduce__<'py>(
         slf: &Bound<'py, Self>,
     ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyTuple>)> {
         let py = slf.py();
         let restore = restorer(py, &RESTORE_ANALYZER, "_analyzer")?;
         let this = slf.get();
-        let (path, verified) = (this.path.clone(), this.verified);
+        let path = (this.path != default_path(py)?).then(|| this.path.clone());
+        let verified = this.verified;
         let state = match this.words.is_empty() {
             true => (path, verified).into_pyobject(py)?,
             false => (path, verified, Analyzer::words_text(slf)?).into_pyobject(py)?,
@@ -1274,12 +1278,13 @@ impl Analyzer {
     }
 }
 
-/// Restores an analyzer from pickle; an analyzer with own words that the process has is taken
+/// Restores an analyzer from pickle, of the dictionary of the package without a path; an analyzer
+/// with own words that the process has is taken
 #[pyfunction]
 #[pyo3(signature = (path, verify=false, words=None))]
 fn _analyzer(
     py: Python<'_>,
-    path: PathBuf,
+    path: Option<PathBuf>,
     verify: bool,
     words: Option<&str>,
 ) -> PyResult<Py<Analyzer>> {
@@ -1288,8 +1293,8 @@ fn _analyzer(
         .transpose()?
         .unwrap_or_default();
     match words.is_empty() {
-        true => Py::new(py, Analyzer::load(py, Some(path), verify)?),
-        false => with_own_words(py, Some(path), verify, words),
+        true => Py::new(py, Analyzer::load(py, path, verify)?),
+        false => with_own_words(py, path, verify, words),
     }
 }
 
@@ -1406,7 +1411,7 @@ impl Analyzer {
             .detach(|| {
                 let dictionary = enmorph::Dictionary::open(&path)?;
                 if verify {
-                    dictionary.verify()?;
+                    quiet(|| dictionary.verify())?;
                 }
                 Ok(dictionary)
             })
@@ -1587,6 +1592,35 @@ fn untracked(py: Python<'_>, analysis: Analysis) -> PyResult<Py<Analysis>> {
         }
     }
     Ok(object)
+}
+
+thread_local! {
+    /// The panic hook of the module prints nothing in this thread
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` without the message of a panic that it catches, as `verify` catches the panic of a
+/// damaged automaton: the hook of the module keeps the messages of other threads and code
+fn quiet<T>(f: impl FnOnce() -> T) -> T {
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        let default = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !QUIET.with(std::cell::Cell::get) {
+                default(info);
+            }
+        }));
+    });
+    /// Lets the hook print again when `f` ends, by a return or a panic
+    struct Loud;
+    impl Drop for Loud {
+        fn drop(&mut self) {
+            QUIET.with(|quiet| quiet.set(false));
+        }
+    }
+    QUIET.with(|quiet| quiet.set(true));
+    let _loud = Loud;
+    f()
 }
 
 /// Version of the crate as PEP 440 writes it: `0.1.0-dev.12` is `0.1.0.dev12`

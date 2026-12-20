@@ -399,7 +399,7 @@ impl Dictionary {
     /// words, not by the rules or a guess
     pub fn is_known(&self, word: &str) -> bool {
         let word = normalized(word);
-        self.lookup(&word).is_some() || self.is_own(&word)
+        (self.lookup(&word).is_some() || self.is_own(&word)) && !Rules::replace(&word)
     }
 
     /// The key of a word and the start of its list of analyses
@@ -440,9 +440,14 @@ impl Dictionary {
             return Vec::new();
         };
         let taken = self.taken(analysis);
+        // The forms of a lexeme share its lemma, in the case of an own word too
         (0..lexeme.cells.len())
             .filter(|&form| self.takes_form(&lexeme, form, taken))
             .filter_map(|form| self.form(&lexeme, form, analysis.source))
+            .map(|form| Analysis {
+                lemma: analysis.lemma.clone(),
+                ..form
+            })
             .collect()
     }
 
@@ -585,7 +590,10 @@ impl Dictionary {
         if cell(best) & OLD != 0 && own & OLD == 0 {
             return None;
         }
-        self.form(&lexeme, best, analysis.source)
+        (self.form(&lexeme, best, analysis.source)).map(|form| Analysis {
+            lemma: analysis.lemma.clone(),
+            ..form
+        })
     }
 
     /// Lexeme of the word form `word`, the form `entry` of a table

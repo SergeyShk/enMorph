@@ -23,7 +23,7 @@
 
     ---
 
-    Parts of speech, features and lemmas by the UD guidelines and the EWT conventions; contractions, numbers, signs, abbreviations and names by rules, British and American spellings, unknown words by their ending
+    Parts of speech, features and lemmas by the UD guidelines and the EWT conventions, the words of contractions as the segmenter splits them; numbers, signs, abbreviations and names by rules, British and American spellings, unknown words by their ending
 
     [:octicons-arrow-right-24: Word analysis](analysis.md)
 

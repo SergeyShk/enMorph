@@ -20,15 +20,15 @@ Usage: enmorph [options] [file ...]
 
 Files are read one after another; without files and in place of \"-\" the standard input is
 read, in UTF-8. The result goes to the standard output or to the file of -o. Every word gets
-its most probable analysis in the context of its sentence; the first word of a sentence and the
-words of a multiword token (don't, it's) are analyzed by their place.
+the analysis that the context model chooses in its sentence; the first word of a sentence and
+the words of a multiword token (don't, it's) are analyzed by their place.
 
 Options:
   -f, --format FORMAT      output format:
                              lemmas - the lemmas of the words of a sentence on a line, a blank
                              line between paragraphs (default)
                              conllu - CoNLL-U: the lemma, the part of speech and the features
-                             of the most probable analysis of every word
+                             of the first analysis of every word
                              tsv - a word, its lemma, part of speech, features and the
                              probability of the analysis, separated by tabs; a blank line after
                              every sentence

@@ -16,7 +16,7 @@ pub(crate) const SENTENCE_GROUP: usize = 64;
 /// `everything's`; after an indefinite pronoun it is a possessive (`someone's`)
 const VERB_HOSTS: [&str; 5] = ["Prs", "Dem", "Int", "Rel", "Tot"];
 
-/// The fields of a word in CoNLL-U by its most probable analysis
+/// The fields of a word in CoNLL-U by its first analysis
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fields<'d> {
@@ -336,12 +336,12 @@ impl Dictionary {
     }
 
     /// Fills the columns LEMMA, UPOS and FEATS of the words of a document of the anySeg segmenter
-    /// (the crate is `enmorph::anyseg`) with the most probable analysis of every word in the
-    /// context of its sentence, as `analyze_sentence` orders the analyses; the earlier values of
-    /// the columns are replaced. The words of a multiword token are analyzed by the token: `do`
-    /// of `don't` is an auxiliary, `'s` after a pronoun is a verb (`it's`), after `let` the
-    /// pronoun `us` and after a noun a possessive (`Bush's`), and `that` of `that's` is a
-    /// pronoun. A word without analyses gets its lower case as the lemma and the part of speech X
+    /// (the crate is `enmorph::anyseg`) with the analysis of every word that the context model
+    /// chooses in its sentence, the first of `analyze_sentence`; the earlier values of the columns
+    /// are replaced. The words of a multiword token are analyzed by the token: `do` of `don't` is
+    /// an auxiliary, `'s` after a pronoun is a verb (`it's`), after `let` the pronoun `us` and
+    /// after a noun a possessive (`Bush's`), and `that` of `that's` is a pronoun. A word without
+    /// analyses gets its lower case as the lemma and the part of speech X
     ///
     /// ```
     /// # #[cfg(feature = "bundled")] {
