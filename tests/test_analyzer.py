@@ -109,8 +109,12 @@ def test_irregular_words(morph):
 
 
 def test_case_does_not_matter(morph):
+    # The case of the word weighs the analyses, but they are the same
+    def found(word):
+        return sorted((a.lemma, a.pos, sorted(a.feats.items())) for a in morph.analyze(word))
+
     for word in ["CHILDREN", "Children", "cHiLdReN"]:
-        assert morph.analyze(word) == morph.analyze("children")
+        assert found(word) == found("children")
     assert morph.analyze("Children")[0].word == "children"
 
 
@@ -335,6 +339,23 @@ def test_shares_of_the_rules(morph):
     # Lowercase days and months and lowercase am are words
     for token in ["sun", "feb", "am", "pm"]:
         assert "rule" not in {a.source for a in morph.analyze(token)}, token
+    # A capital inside a lowercase word makes a name, letters and digits a code
+    assert shares("wikiHow") == [("wikiHow", "PROPN", 1.0, "rule")]
+    assert shares("32A") == [("32a", "NOUN", 0.578, "rule"), ("32A", "PROPN", 0.422, "rule")]
+
+
+def test_the_case_of_a_lowercase_word_weighs_its_lemmas(morph):
+    assert morph.analyze("apple")[0].lemma == "apple"
+    assert morph.analyze("Apple")[0].lemma == "Apple"
+    assert morph.lemmatize(["court", "bill", "president"]) == ["court", "bill", "president"]
+
+
+def test_an_unseen_old_analysis_gives_way_to_another_word(morph):
+    # founded is no old participle of find, bee no old form of be
+    assert morph.lemmatize(["founded", "bee"]) == ["found", "bee"]
+    assert ("be", "VERB") in {(a.lemma, a.pos) for a in morph.analyze("bee")}
+    # An initialism, a name or an older spelling (`laye`) is no word in use
+    assert morph.lemmatize(["pled", "dost", "layed"]) == ["plead", "do", "lay"]
 
 
 def test_sources(morph):
@@ -737,7 +758,7 @@ def test_unknown_words_are_guessed(morph):
     assert morph.analyze("blorfs")[0].inflect(Number="Sing") == "blorf"
     assert morph.lemmatize(["glorpiest", "qzxw"]) == ["glorpy", "qzxw"]
     # A verb with many forms of one spelling outweighs a noun of one form
-    assert morph.lemmatize(["zearned", "blorfing"]) == ["zearn", "blorf"]
+    assert morph.lemmatize(["skarned", "blorfing"]) == ["skarn", "blorf"]
     assert not morph.is_known("blorfed")
     # A capital makes a name
     assert [analysis.source for analysis in morph.analyze("Blorfed")] == ["rule"]
@@ -765,6 +786,22 @@ def test_words_with_a_hyphen_are_guessed_by_their_last_part(morph):
         "three-days",
     ]
     assert "retacheth" not in [form.word for form in morph.analyze("retach")[0].forms()]
+    # A name after the hyphen makes an adjective or a name, a decade a noun
+    assert [(analysis.lemma, analysis.pos) for analysis in morph.analyze("anti-American")] == [
+        ("anti-American", "ADJ"),
+        ("anti-American", "PROPN"),
+    ]
+    assert [(analysis.lemma, analysis.pos) for analysis in morph.analyze("mid-1980s")] == [
+        ("mid-1980s", "NOUN")
+    ]
+    # A plural with its share among the analyses of the last part: Paris is rarely of pari
+    assert morph.analyze("pro-Paris")[0].pos == "ADJ"
+    indians = morph.analyze("non-Indians")[0]
+    assert (indians.lemma, indians.pos, indians.feats) == (
+        "non-Indian",
+        "PROPN",
+        {"Number": "Plur"},
+    )
 
 
 def without_section(data: bytes, number: int) -> bytes:
@@ -863,6 +900,12 @@ def test_an_analysis_of_a_rule_is_its_only_form(morph):
         ("ring", "VERB", {"VerbForm": "Part", "Tense": "Past"}, "rung"),
         ("consist", "VERB", {"Tense": "Past"}, "consisted"),
         ("clothes", "NOUN", {"Number": "Plur"}, "clothes"),
+        ("bear", "VERB", {"Tense": "Past"}, "bore"),
+        ("spit", "VERB", {"Tense": "Past"}, "spat"),
+        ("bless", "VERB", {"Tense": "Past"}, "blessed"),
+        ("media", "NOUN", {"Number": "Plur"}, "media"),
+        ("thousand", "NOUN", {"Number": "Plur"}, "thousands"),
+        ("can", "VERB", {"Person": "3"}, "cans"),
     ],
 )
 def test_inflect(morph, word, pos, feats, form):
@@ -892,7 +935,13 @@ def test_contractions_and_misspellings_are_variants(morph):
 
 @pytest.mark.parametrize(
     ("lemma", "form"),
-    [("beautiful", "beautifuller"), ("excellent", "excellenter"), ("important", "importanter")],
+    [
+        ("beautiful", "beautifuller"),
+        ("excellent", "excellenter"),
+        ("important", "importanter"),
+        ("special", "specialer"),
+        ("dangerous", "dangerouser"),
+    ],
 )
 def test_old_forms_alone_are_no_forms_of_a_word_in_use(morph, lemma, form):
     analysis = first(morph, lemma, "ADJ")
@@ -1050,10 +1099,10 @@ def test_own_words(morph):
 
 def test_own_words_of_a_pair_or_several_parts_of_speech():
     # A pair as a list, as JSON gives it, and two parts of speech of the sample
-    own = Analyzer(words={"glog": ["blog", "VERB"], "zround": ("round", "ADJ,NOUN")})
+    own = Analyzer(words={"glog": ["blog", "VERB"], "zcold": ("cold", "ADJ,NOUN")})
     assert own.analyze("glogs")[0].lemma == "glog"
-    assert {analysis.pos for analysis in own.analyze("zround")} == {"ADJ", "NOUN"}
-    assert own.analyze("zrounder")[0].feats == {"Degree": "Cmp"}
+    assert {analysis.pos for analysis in own.analyze("zcold")} == {"ADJ", "NOUN"}
+    assert own.analyze("zcolder")[0].feats == {"Degree": "Cmp"}
     # An empty part of speech is none
     own = Analyzer(words={"zqship": ("situationship", "")})
     assert own.analyze("zqships")[0].lemma == "zqship"
@@ -1094,6 +1143,17 @@ def test_own_words_take_no_old_forms_and_keep_other_words(morph):
     for word in ("learned", "geese", "travelled"):
         assert own.analyze(word) == morph.analyze(word)
         assert words_of(own.analyze(word)[0]) == words_of(morph.analyze(word)[0])
+    # Old forms of another start (ywalked, holp) and abbreviations (wan) are not the sample's
+    own = Analyzer(
+        words={"zqwalk": ("walk", "VERB"), "zqhelp": ("help", "VERB"), "zqwant": ("want", "VERB")}
+    )
+    assert own.lemmatize(["zqwalked", "zqhelps"]) == ["zqwalk", "zqhelp"]
+    assert set(words_of(own.analyze("zqwant")[0])) == {
+        "zqwant",
+        "zqwanting",
+        "zqwanted",
+        "zqwants",
+    }
 
 
 OWN_WORDS_PICKLE = """
@@ -1193,7 +1253,7 @@ def test_analyze_sentence(morph):
         for analysis in dog
         if (analysis.pos, analysis.feats) == (dog[0].pos, dog[0].feats)
     ]
-    assert [analysis.lemma for analysis in alike][:2] == ["dog", "DOG"]
+    assert [analysis.lemma for analysis in alike][:2] == ["dog", "Dog"]
     assert alike[0].prob > 0.9 > 0.1 > alike[1].prob
     assert morph.analyze_sentence(iter(("fish",)))[0][0].pos in {"NOUN", "VERB"}
     assert morph.analyze_sentence([]) == []

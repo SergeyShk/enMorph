@@ -22,6 +22,21 @@ const LEXEME_PRIOR: f64 = 3.0;
 /// rather than `find`
 const RARE: f64 = 0.2;
 const FREQUENT: f64 = 0.6;
+/// Share of its probability that an old analysis keeps behind the analyses in use, and the least
+/// probability it keeps
+const OLD_SHARE: f64 = 1e-3;
+const LEAST_OLD: f64 = 1e-6;
+
+/// How an analysis of a form is used, for `Counts::rank_in_use`
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Usage {
+    /// A main form of a lowercase lemma: `found` of `found`
+    Main,
+    /// An old or nonstandard form: `founded` of `find`
+    Old,
+    /// Neither: a variant, a nonstandard lemma, a form of a lemma with capitals (`Dost`)
+    Other,
+}
 
 /// An analysis of a form
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -376,6 +391,53 @@ impl Counts {
             probabilities: (seen_pos > 0.0 || seen_lexeme).then_some(values),
         }
     }
+
+    /// `rank` in which an old analysis that the treebank did not see in the form goes after the
+    /// other analyses with a thousandth of its probability, if the form is also a main form of
+    /// another lemma or part of speech: `founded` is the past of `found` before an obsolete one of
+    /// `find`. A form the treebank did not see gives such analyses a thousandth of an equal share,
+    /// and the others equal shares
+    pub fn rank_in_use<'a>(&self, form: &str, rows: &[Row<'a>], usage: &[Usage]) -> Ranked<'a> {
+        let used: Vec<(&str, &str)> = (rows.iter().zip(usage))
+            .filter(|&(_, &usage)| usage == Usage::Main)
+            .map(|(row, _)| (row.lemma, row.pos))
+            .collect();
+        let demoted: Vec<Row<'a>> = (rows.iter().zip(usage))
+            .filter(|&(&row, &usage)| {
+                usage == Usage::Old
+                    && self.count(form, row) == 0
+                    && used.iter().any(|&word| word != (row.lemma, row.pos))
+            })
+            .map(|(&row, _)| row)
+            .collect();
+        if demoted.is_empty() {
+            return self.rank(form, rows);
+        }
+        let kept: Vec<Row<'a>> = (rows.iter().copied())
+            .filter(|row| !demoted.contains(row))
+            .collect();
+        let mut ranked = self.rank(form, &kept);
+        let all = self.rank(form, rows);
+        let equal = 1.0 / rows.len() as f64;
+        let mut shares = Vec::with_capacity(demoted.len());
+        for (at, &row) in all.rows.iter().enumerate() {
+            if demoted.contains(&row) {
+                ranked.rows.push(row);
+                let probability = all
+                    .probabilities
+                    .as_ref()
+                    .map_or(equal, |values| values[at]);
+                shares.push((probability * OLD_SHARE).max(LEAST_OLD));
+            }
+        }
+        let rest = 1.0 - shares.iter().sum::<f64>();
+        let mut values = (ranked.probabilities.take())
+            .unwrap_or_else(|| vec![1.0 / kept.len() as f64; kept.len()]);
+        values.iter_mut().for_each(|value| *value *= rest);
+        values.extend(shares);
+        ranked.probabilities = Some(values);
+        ranked
+    }
 }
 
 #[cfg(test)]
@@ -459,6 +521,40 @@ mod tests {
         let counts = Counts::read("axis\tNOUN\taxis\tNumber=Sing\t40\n", "").unwrap();
         let rows = [row("axis", "NOUN", "_"), row("axe", "NOUN", "_")];
         assert_eq!(counts.rank("axes", &rows).rows[0].lemma, "axe");
+    }
+
+    #[test]
+    fn an_unseen_old_analysis_gives_way_to_another_word() {
+        let analyses = "founded\tVERB\tfound\tMood=Ind|Tense=Past|VerbForm=Fin\t1\n\
+                        finds\tVERB\tfind\tMood=Ind|Tense=Pres|VerbForm=Fin\t40\n";
+        let counts = Counts::read(analyses, "founded\tVERB\t1\nfinds\tVERB\t40\n").unwrap();
+        let rows = [row("find", "VERB", PAST), row("found", "VERB", PAST)];
+        assert_eq!(counts.rank("founded", &rows).rows[0].lemma, "find");
+        let ranked = counts.rank_in_use("founded", &rows, &[Usage::Old, Usage::Main]);
+        assert_eq!(ranked.rows, [rows[1], rows[0]]);
+        let probabilities = ranked.probabilities.unwrap();
+        assert!(probabilities[1] < 1e-3);
+        assert!((probabilities.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+        // An old analysis the treebank saw keeps its place, and so does one of the only word
+        let seen = [row("found", "VERB", PAST), row("find", "VERB", PAST)];
+        let ranked = counts.rank_in_use("founded", &seen, &[Usage::Old, Usage::Main]);
+        assert_eq!(ranked, counts.rank("founded", &seen));
+        let alone = [
+            row("find", "VERB", PAST),
+            row("find", "VERB", "Tense=Past|VerbForm=Part"),
+        ];
+        let ranked = counts.rank_in_use("founded", &alone, &[Usage::Old, Usage::Main]);
+        assert_eq!(ranked, counts.rank("founded", &alone));
+        // An unseen form has probabilities for the old analysis to give way
+        let unseen = [row("be", "VERB", PAST), row("bee", "NOUN", "Number=Sing")];
+        assert_eq!(counts.rank("bee", &unseen).probabilities, None);
+        let ranked = counts.rank_in_use("bee", &unseen, &[Usage::Old, Usage::Main]);
+        assert_eq!(ranked.rows, [unseen[1], unseen[0]]);
+        assert_eq!(ranked.probabilities, Some(vec![0.9995, 0.0005]));
+        // A variant or a name is no word in use: `dost` stays a form of `do` before `Dost`
+        let other = [row("do", "VERB", PAST), row("Dost", "PROPN", "Number=Sing")];
+        let ranked = counts.rank_in_use("dost", &other, &[Usage::Old, Usage::Other]);
+        assert_eq!(ranked, counts.rank("dost", &other));
     }
 
     #[test]

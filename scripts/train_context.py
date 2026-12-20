@@ -33,7 +33,9 @@ Description:
     EWT. The weights are quantized to int8 by rows and written to `--output` (`write` describes
     the format); the accuracy of the quantized model is printed, and the analyses of sentences of
     EWT dev in the order of the quantized model with its probabilities are written to `--check`
-    for the tests of the analyzer. Test parts are not read. On the CPU a seed gives the same file
+    for the tests of the analyzer; `--check-only` writes them for the weights of `--output` and
+    the dictionary without training, after a change of the dictionary that keeps its tags. Test
+    parts are not read. On the CPU a seed gives the same file
     with the same number of threads (`--threads`), platform and build of torch. The versions of the
     packages are pinned in train_context.py.lock; enMorph is the build of the repository
     (`--with-editable .`)
@@ -489,6 +491,19 @@ class Vocabulary:
                     tags.update(names)
                     full_counts[full] += int(next(right))
         self.tags = sorted(tags) + sorted(full for full, n in full_counts.items() if n >= 5)
+        self.number()
+
+    @classmethod
+    def of_file(cls, strings: dict[str, list[str]]) -> "Vocabulary":
+        """The tables of a weight file (`read_weights`)"""
+        vocab = cls.__new__(cls)
+        vocab.inventory, vocab.words = strings["inventory"], strings["words"]
+        vocab.suffixes, vocab.tags = strings["suffixes"], strings["tags"]
+        vocab.number()
+        return vocab
+
+    def number(self) -> None:
+        """Numbers of the words, endings and tags of the tables"""
         self.word_id = {word: i + 2 for i, word in enumerate(self.words)}
         self.suffix_id = {key: i + 2 for i, key in enumerate(self.suffixes)}
         self.tag_id = {tag: i + 1 for i, tag in enumerate(self.tags)}
@@ -876,6 +891,82 @@ def write(path: Path, vocab: Vocabulary, weights: dict, config: list[int], sourc
     path.write_bytes(MAGIC + struct.pack("<II", FORMAT, len(entries)) + b"".join(entries))
 
 
+def read_weights(path: Path) -> tuple[dict[str, list[str]], dict[str, np.ndarray], list[int]]:
+    """
+    Contents of a weight file (`write`)
+
+    Arguments:
+        path (Path): File
+
+    Returns:
+        tuple[dict[str, list[str]], dict[str, np.ndarray], list[int]]: Tables of strings and f32
+        matrices by name, int8 ones restored as `quantize_model` gives them to the model; the sizes
+        of the model
+
+    Raises:
+        ValueError: If the file is no weight file of this format
+    """
+    data = path.read_bytes()
+    if data[: len(MAGIC)] != MAGIC or struct.unpack_from("<I", data, len(MAGIC))[0] != FORMAT:
+        raise ValueError(f"{path}: no weight file of format {FORMAT}")
+    at = len(MAGIC) + 8
+
+    def take(fmt: str) -> tuple:
+        nonlocal at
+        values = struct.unpack_from(fmt, data, at)
+        at += struct.calcsize(fmt)
+        return values
+
+    def array(dtype: str, count: int) -> np.ndarray:
+        nonlocal at
+        values = np.frombuffer(data, dtype, count, at)
+        at += values.nbytes
+        return values
+
+    strings, matrices, config = {}, {}, []
+    for _ in range(struct.unpack_from("<I", data, len(MAGIC) + 4)[0]):
+        (length,) = take("<H")
+        name = data[at : at + length].decode()
+        at += length
+        (kind,) = take("<B")
+        if kind == 0:
+            strings[name] = [
+                array("u1", take("<I")[0]).tobytes().decode() for _ in range(take("<I")[0])
+            ]
+        elif kind == 3:
+            config = list(take(f"<{take('<I')[0]}I"))
+        else:
+            rows, cols = take("<II")
+            if kind == 1:
+                matrices[name] = array("<f4", rows * cols).reshape(rows, cols)
+            else:
+                scale = array("<f4", rows)
+                values = array("i1", rows * cols).reshape(rows, cols)
+                matrices[name] = values.astype(np.float32) * scale[:, None]
+    return strings, matrices, config
+
+
+def load(model: Model, matrices: dict[str, np.ndarray], layers: int) -> None:
+    """
+    Weights of a file in the model, as `tensors` takes them out of it; the sum of the two biases of
+    an LSTM goes to the first one
+
+    Arguments:
+        model (Model): Model of the sizes of the file
+        matrices (dict[str, np.ndarray]): Its matrices (`read_weights`)
+        layers (int): LSTM layers
+    """
+    params = dict(model.named_parameters())
+    with torch.no_grad():
+        for name, (key, _) in tensors(model, layers).items():
+            value = torch.from_numpy(np.array(matrices[name], dtype=np.float32))
+            if not key:
+                _, layer, direction, _ = name.split(".")
+                key = f"lstm.bias_ih_l{layer}" + ("_reverse" if direction == "backward" else "")
+                params[key.replace("_ih", "_hh")].zero_()
+            params[key].copy_(value.reshape(params[key].shape))
+
+
 def write_check(model: Model, part: Part, f: dict[str, np.ndarray], path: Path) -> None:
     """
     Analyses of sentences of a development part in the order of the model with their probabilities,
@@ -961,6 +1052,11 @@ def main() -> None:
         default=Path("data/en-context-check.tsv"),
         help="analyses of sentences of EWT dev by the model, for the tests",
     )
+    parser.add_argument(
+        "--check-only",
+        action="store_true",
+        help="write the check of the weights of --output with the dictionary, without training",
+    )
     parser.add_argument("--d", type=int, default=128, help="size of the word vector")
     parser.add_argument("--layers", type=int, default=1, help="BiLSTM layers")
     parser.add_argument("--dw", type=int, default=32, help="size of a form vector")
@@ -996,6 +1092,19 @@ def main() -> None:
     started = time.time()
     files = fetch(args.data)
     path = {name: found for name, (found, _) in files.items()}
+    if args.check_only:
+        strings, matrices, config = read_weights(args.output)
+        if config[6:] != [KMAX, SUFFIX_MAX]:
+            raise SystemExit(f"{args.output}: the model reads other analyses or endings")
+        args.d, args.layers, args.dw, args.ds, args.dc, args.dshape = config[:6]
+        vocab = Vocabulary.of_file(strings)
+        ewt = Part(path["en_ewt-ud-dev.conllu"], args.dictionary)
+        ewt_features = featurize(ewt, vocab)
+        model = Model(vocab, args)
+        load(model, matrices, args.layers)
+        write_check(model, ewt, ewt_features, args.check)
+        print(f"{args.check}: {time.time() - started:.0f} s")
+        return
     train_parts = [
         Part(path["en_ewt-ud-train.conllu"], args.dictionary, lower=args.lower),
         Part(path["en_gum-ud-train.conllu"], args.dictionary, gum=True, lower=args.lower),

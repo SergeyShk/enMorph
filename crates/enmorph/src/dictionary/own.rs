@@ -9,6 +9,7 @@ use super::{Analysis, Dictionary, Entry, Lexeme, analyses_at, normalized};
 use crate::Error;
 use crate::alphabet::MAX_KEY;
 use crate::format::{LEMMA_ONLY, OLD, UD_BITS, VARIANT};
+use crate::ud::UdTags;
 
 /// Sample of an own word: a word of the dictionary in the same form as the own word (mostly the
 /// lemma) and the UD part of speech if the sample has lexemes of several (`round` is ADJ, ADP, ADV,
@@ -53,15 +54,20 @@ pub(super) enum Taken {
 }
 
 /// Whether a word that takes the table of other words takes its form `form`: no lemma only or
-/// old form, and a variant only if it is the form `kept` or no main form has its features
-/// (`learnt` is a spelling of `learned`, `octopi` the only one of its features)
-fn in_use(cells: &[u32], form: usize, kept: usize) -> bool {
+/// old form, and a variant only if it is the form `kept` or no main form has its features and it
+/// is no abbreviation or misspelling (`learnt` is a spelling of `learned`, `octopi` the only one of
+/// its features, `wan` a short `want`)
+fn in_use(ud: &UdTags, cells: &[u32], form: usize, kept: usize) -> bool {
     let cell = cells[form];
     let main = |other: &u32| {
         other & (LEMMA_ONLY | VARIANT | OLD) == 0 && other & UD_BITS == cell & UD_BITS
     };
+    let short = || {
+        (ud.get((cell & UD_BITS) as u16))
+            .is_some_and(|tag| tag.feat("Abbr").is_some() || tag.feat("Typo").is_some())
+    };
     cell & (LEMMA_ONLY | OLD) == 0
-        && (cell & VARIANT == 0 || form == kept || !cells.iter().any(main))
+        && (cell & VARIANT == 0 || form == kept || !(cells.iter().any(main) || short()))
 }
 
 /// Own words: lexemes of their own stems with the forms of their samples, found by the keys of
@@ -528,7 +534,7 @@ impl Dictionary {
             }
             let cells = lexeme.cells;
             let forms: Vec<(u16, u32)> = (0..cells.len())
-                .filter(|&form| in_use(cells, form, usize::from(entry.form)))
+                .filter(|&form| in_use(&self.ud, cells, form, usize::from(entry.form)))
                 .filter_map(|form| Some((form as u16, *lexeme.paradigm.get(form)?)))
                 .filter(|&(_, suffix)| self.suffixes.get(suffix as usize).is_some())
                 .collect();
@@ -608,7 +614,9 @@ impl Dictionary {
         let own = match taken {
             _ if cell & LEMMA_ONLY != 0 => return false,
             Taken::All => return true,
-            Taken::Guess(kept) => return form == kept || in_use(lexeme.cells, form, kept),
+            Taken::Guess(kept) => {
+                return form == kept || in_use(&self.ud, lexeme.cells, form, kept);
+            }
             Taken::Own => cell & VARIANT != 0,
         };
         if !own {
@@ -894,13 +902,10 @@ mod tests {
         assert_eq!(infinitive.word, "zearn");
         // The spellings of the sample itself stay
         let learn = dictionary.analyze("learn").remove(0);
-        assert_eq!(dictionary.forms(&learn).len(), 6);
-        // The error names the ending the word needs
-        let error = (dictionary.with_words([("zearned", "learn")])).unwrap_err();
-        assert!(
-            error.to_string().contains("needs the ending \"arn\""),
-            "{error}"
-        );
+        assert_eq!(dictionary.forms(&learn).len(), 5);
+        // An old form of another start does not shorten the stem of the sample
+        let own = dictionary.with_words([("blorf", "learn")]).unwrap();
+        assert_eq!(own.analyze("blorfed")[0].lemma, "blorf");
     }
 
     #[test]
@@ -913,12 +918,17 @@ mod tests {
             ("color", "NOUN", "color", "Number=Sing"),
             ("color", "NOUN", "colour", "Number=Sing"),
             ("color", "NOUN", "colors", "Number=Plur"),
+            ("want", "VERB", "want", "VerbForm=Inf"),
+            ("want", "VERB", "wan", "Abbr=Yes|VerbForm=Inf"),
         ];
         for (lemma, pos, form, feats) in forms {
             builder.add_form(lemma, pos, form, feats).unwrap();
         }
         builder
             .mark_variant("octopus", "NOUN", "octopi", "Number=Plur")
+            .unwrap();
+        builder
+            .mark_variant("want", "VERB", "wan", "Abbr=Yes|VerbForm=Inf")
             .unwrap();
         builder
             .mark_variant("color", "NOUN", "colour", "Number=Sing")
@@ -942,6 +952,10 @@ mod tests {
             words(own.forms(&own.analyze("zcolor")[0])),
             ["zcolor", "zcolors"]
         );
+        // An abbreviation is no form of another word
+        let own = own.with_words([("blorfant", "want")]).unwrap();
+        assert_eq!(words(own.forms(&own.analyze("blorfant")[0])), ["blorfant"]);
+        assert!(own.analyze("blorfan").is_empty());
     }
 
     #[test]

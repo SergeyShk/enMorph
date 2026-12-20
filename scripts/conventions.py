@@ -9,8 +9,8 @@ Description:
     only the AUX of the table, `more`, `most`, `less` and `least` are lemmas of their own,
     quantifiers are adjectives, an ordinal adjective is also an adverb and a noun with a
     capital is also a name. A row is "lemma, part of speech, form in lower case, features in
-    CoNLL-U notation"; the rows go with their kinds: `_`, `variant` or `old`. Misspellings,
-    abbreviations and contractions are variants of the full forms.
+    CoNLL-U notation"; the rows go with their kinds: `_`, `variant`, `nonstandard` or `old`.
+    Misspellings, abbreviations and contractions are variants of the full forms.
 """
 
 from pathlib import Path
