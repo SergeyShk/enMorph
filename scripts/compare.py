@@ -621,10 +621,16 @@ def enmorph_inflector() -> Inflect:
 
 
 def lemminflect_inflector() -> Inflect:
-    """LemmInflect: the forms of the Penn Treebank tag of the slot, guessed for an unknown lemma"""
+    """LemmInflect: the first form of the Penn Treebank tag of the slot (all for the past and the
+    present of `be`), guessed for an unknown lemma"""
     from lemminflect import getInflection
 
-    return lambda lemma, name: set(getInflection(lemma, name, inflect_oov=True) or ())
+    def inflect(lemma: str, name: str) -> set[str]:
+        forms = getInflection(lemma, name, inflect_oov=True) or ()
+        # The other forms are variants (`travelled`, `staves`), which `inflect` does not give
+        return set(forms if lemma == "be" and name in ("VBD", "VBP") else forms[:1])
+
+    return inflect
 
 
 INFLECTORS = {"enmorph": enmorph_inflector, "lemminflect": lemminflect_inflector}
