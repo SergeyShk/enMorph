@@ -605,9 +605,8 @@ impl Dictionary {
         })
     }
 
-    /// Analysis of a form of a lexeme; the forms of a guessed word are guessed too
-    /// A form of the lexeme of an analysis: the forms of a lexeme share the lemma of the analysis,
-    /// in the case of an own word too
+    /// A form of the lexeme of an analysis with the lemma of the analysis, in the case of an own word
+    /// too; the forms of a guessed word are guessed too
     fn form(&self, lexeme: &Lexeme, form: usize, analysis: &Analysis) -> Option<Analysis> {
         Some(Analysis {
             word: lexeme.spell(&self.suffixes, form)?,
