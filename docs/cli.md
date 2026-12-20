@@ -4,7 +4,7 @@
 enmorph [options] [file ...]
 ```
 
-The command analyzes text from files or the standard input and writes lemmas, parts of speech and [Universal Dependencies](https://universaldependencies.org/) features in one of four formats. It is installed with the package (`pip install enmorph`) and also runs as `python -m enmorph`; without Python, `cargo install enmorph --features cli` installs it. Every word gets the analysis that the context model chooses in its sentence, as [`annotate`](analyzer.md#annotate) gives it: the first word of a sentence and the words of a multiword token are analyzed by their place. The Rust core segments, analyzes and writes in one thread: about 180 thousand tokens per second in context, and with `--no-context` about 1.1 million in lemmas and 950 thousand in CoNLL-U.
+The command analyzes text from files or the standard input and writes lemmas, parts of speech and [Universal Dependencies](https://universaldependencies.org/) features in one of four formats. It is installed with the package (`pip install enmorph`) and also runs as `python -m enmorph`; without Python, `cargo install enmorph --features cli` installs it. Every word gets the analysis that the context model chooses in its sentence, as [`annotate`](analyzer.md#annotate) gives it: the first word of a sentence and the words of a multiword token are analyzed by their place. The Rust core segments, analyzes and writes in one thread: about 180 thousand tokens per second in context, and with `--no-context` about 1.2 million in lemmas and 950 thousand in CoNLL-U.
 
 ``` bash
 echo "The children didn't see it." | enmorph
