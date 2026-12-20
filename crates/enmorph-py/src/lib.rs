@@ -1141,10 +1141,10 @@ impl Analyzer {
     /// Analysis of a document of the anySeg segmenter
     ///
     /// Description:
-    ///     Fills the columns lemma, upos and feats of the words of the document with the most
-    ///     probable analysis of every word in the context of its sentence, as analyze_sentence
-    ///     chooses it, and returns the document; with context=False the analyses are ordered as
-    ///     analyze orders them. The first word with a letter or a digit starts its sentence: a
+    ///     Fills the columns lemma, upos and feats of the words of the document with the analysis
+    ///     of every word that the context model chooses in its sentence, the first of
+    ///     analyze_sentence, and returns the document; with context=False the analyses are ordered
+    ///     as analyze orders them. The first word with a letter or a digit starts its sentence: a
     ///     capital there says nothing of the case of the lemma ("The", "May"). The words of a
     ///     multiword token are analyzed by the token: "do" of "don't" is an auxiliary, "'s" after a
     ///     pronoun is a verb, after "let" the pronoun "us" and after a noun a possessive, and

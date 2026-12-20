@@ -4,7 +4,7 @@
 enmorph [options] [file ...]
 ```
 
-The command analyzes text from files or the standard input and writes lemmas, parts of speech and [Universal Dependencies](https://universaldependencies.org/) features in one of four formats. It is installed with the package (`pip install enmorph`) and also runs as `python -m enmorph`; without Python, `cargo install enmorph --features cli` installs it. Every word gets its most probable analysis in the context of its sentence, as [`annotate`](analyzer.md#annotate) gives it: the first word of a sentence and the words of a multiword token are analyzed by their place. The Rust core segments, analyzes and writes in one thread: about 180 thousand tokens per second in context, and with `--no-context` about 1.1 million in lemmas and 950 thousand in CoNLL-U.
+The command analyzes text from files or the standard input and writes lemmas, parts of speech and [Universal Dependencies](https://universaldependencies.org/) features in one of four formats. It is installed with the package (`pip install enmorph`) and also runs as `python -m enmorph`; without Python, `cargo install enmorph --features cli` installs it. Every word gets the analysis that the context model chooses in its sentence, as [`annotate`](analyzer.md#annotate) gives it: the first word of a sentence and the words of a multiword token are analyzed by their place. The Rust core segments, analyzes and writes in one thread: about 180 thousand tokens per second in context, and with `--no-context` about 1.1 million in lemmas and 950 thousand in CoNLL-U.
 
 ``` bash
 echo "The children didn't see it." | enmorph
@@ -58,7 +58,7 @@ printf '1\tChildren\t_\t_\t_\t_\t2\tnsubj\t_\t_\n2\tplayed\t_\t_\t_\t_\t0\troot\
 
 ## Output formats { #formats }
 
-All formats except `jsonl` give every word its most probable analysis; `jsonl` writes all analyses of every word, the most probable first. A word without analyses gets its lower case as the lemma and the part of speech `X`.
+All formats except `jsonl` give every word its first analysis: the one the context model chooses or, with `--no-context`, the most probable one; `jsonl` writes all analyses of every word in this order. A word without analyses gets its lower case as the lemma and the part of speech `X`.
 
 ### lemmas
 
