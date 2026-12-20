@@ -2,7 +2,7 @@
 //! Universal Dependencies features), the most probable first, and the forms of their lexemes. Word
 //! forms are kept in a finite state automaton, and their analyses are restored through paradigms;
 //! rules analyze signs, numbers, abbreviations, addresses and names by the shape of a token and
-//! weigh the analyses of a word with a capital
+//! weigh the analyses of a word by the case of their lemmas
 //!
 //! ```no_run
 //! # #[cfg(feature = "bundled")] {

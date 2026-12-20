@@ -46,8 +46,9 @@ pub enum Source {
     /// A rule gives the analysis by the shape of a token: a sign, a number, an abbreviation, a
     /// name
     Rule,
-    /// A lowercase word that is not in the dictionary, guessed: by its last part after a hyphen or
-    /// by the words of the dictionary with its ending
+    /// A word in lower case or with a lowercase part before a hyphen that is not in the
+    /// dictionary, guessed: by its last part after a hyphen or by the words of the dictionary with
+    /// its ending
     Guess,
 }
 
@@ -325,11 +326,13 @@ impl Dictionary {
     /// Analyses of a word form, the most probable first. The dictionary finds a word in any case
     /// and only as written otherwise: `cafe` is not `café`, while a typographic apostrophe is `'`
     /// (`don’t`). Rules analyze a token by its shape: signs, numbers, ordinals and decades in
-    /// digits, Roman numerals, abbreviations, addresses, a word with a capital or in capitals that
-    /// the dictionary does not have (`Qzxw`); they weigh the analyses of a word with a capital by
-    /// the case of their lemmas (`May` is the month first) and add a name to them. A lowercase word
-    /// that none of them fits is guessed: by its last part after a hyphen or by the dictionary
-    /// words with its ending; a token that is none of these has no analyses (`qzxw`)
+    /// digits, Roman numerals, abbreviations, addresses, codes of letters and digits (`x33907`), a
+    /// word with a capital, in capitals or with a capital inside that the dictionary does not have
+    /// (`Qzxw`, `wikiHow`); they weigh the analyses of a word by the case of their lemmas (`apple`
+    /// is the fruit first, `May` the month) and add a name to a word with a capital. A word in
+    /// lower case or with a lowercase part before a hyphen that none of them fits is guessed: by
+    /// its last part after a hyphen or by the dictionary words with its ending; a token that is
+    /// none of these has no analyses (`qzxw`)
     pub fn analyze(&self, word: &str) -> Vec<Analysis> {
         self.analyze_at(word, false)
     }

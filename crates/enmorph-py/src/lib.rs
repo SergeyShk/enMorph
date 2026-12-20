@@ -154,7 +154,8 @@ type AnalysisState = (
 ///         spelling or the verbs of the form in other forms. In analyze_sentence, the share in
 ///         the context of the sentence
 ///     source (str): Where the analysis comes from: "dictionary", "rule" for a rule by the shape
-///         of the token, or "guess" for a guessed lowercase word that the dictionary does not have
+///         of the token, or "guess" for a guessed word that the dictionary does not have, in lower
+///         case or with a lowercase part before a hyphen
 ///
 /// Example:
 ///     >>> from enmorph import Analyzer
@@ -726,8 +727,9 @@ fn dictionary_path(py: Python<'_>, path: Option<PathBuf>) -> PyResult<PathBuf> {
 ///     Finds the analyses of a word form, the most probable first. The dictionary finds a word in
 ///     any case and as written otherwise: "cafe" is not "café", while the typographic apostrophe
 ///     is "'". Punctuation, numbers, abbreviations, addresses and names that the dictionary does
-///     not have are analyzed by rules, and the case changes the order: "May" is first the month.
-///     Other lowercase words are guessed. The dictionary is loaded once when the analyzer is
+///     not have are analyzed by rules, and the case changes the order: "apple" is first the fruit,
+///     "May" the month. Other words in lower case or with a lowercase part before a hyphen are
+///     guessed. The dictionary is loaded once when the analyzer is
 ///     created; an analyzer can be used from several threads, and pickle loads it again from the
 ///     same file
 ///
@@ -930,9 +932,9 @@ impl Analyzer {
     /// Analyses of a word form
     ///
     /// Description:
-    ///     A token that the dictionary does not have gets the analyses of the rules; a lowercase
-    ///     word that they do not fit is guessed: by its last part after a hyphen or by the
-    ///     dictionary words with its ending
+    ///     A token that the dictionary does not have gets the analyses of the rules; a word in
+    ///     lower case or with a lowercase part before a hyphen that they do not fit is guessed: by
+    ///     its last part after a hyphen or by the dictionary words with its ending
     ///
     /// Arguments:
     ///     word (str): The word form

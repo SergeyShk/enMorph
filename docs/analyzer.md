@@ -4,7 +4,7 @@
 Analyzer(path=None, *, verify=False, words=None)
 ```
 
-Morphological analyzer: for a word form it finds all [analyses](analysis.md) in a dictionary built from Wiktionary - the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features - and orders them by probability; an analysis gives the forms of its lexeme ([Inflection](inflection.md)). Punctuation, numbers, abbreviations, addresses and names that the dictionary does not have are analyzed by rules, and an unknown lowercase word is [guessed](analysis.md#guess). The dictionary is loaded when the analyzer is created.
+Morphological analyzer: for a word form it finds all [analyses](analysis.md) in a dictionary built from Wiktionary - the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features - and orders them by probability; an analysis gives the forms of its lexeme ([Inflection](inflection.md)). Punctuation, numbers, abbreviations, addresses and names that the dictionary does not have are analyzed by rules, and an unknown word in lower case or with a lowercase part before a hyphen is [guessed](analysis.md#guess). The dictionary is loaded when the analyzer is created.
 
 Exceptions:
 
@@ -51,7 +51,7 @@ The object keeps the absolute dictionary path in `path` of type `Path`, read-onl
 analyze(word)
 ```
 
-Analyses of the word form, the most probable first; the probabilities sum to 1. The dictionary finds a word in any case and as written otherwise: `cafe` is not `café`, while the typographic apostrophe `’` is read as `'`. The case changes the order: `May` is first the month, `US` the country. A lowercase word that the dictionary does not have is [guessed](analysis.md#guess); a token that nothing analyzes, such as `qzxw`, has no analyses.
+Analyses of the word form, the most probable first; the probabilities sum to 1. The dictionary finds a word in any case and as written otherwise: `cafe` is not `café`, while the typographic apostrophe `’` is read as `'`. The case changes the order: `apple` is first the fruit, `May` the month, `US` the country. A word in lower case or with a lowercase part before a hyphen that the dictionary does not have is [guessed](analysis.md#guess); a token that nothing analyzes, such as `qzxw`, has no analyses.
 
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |

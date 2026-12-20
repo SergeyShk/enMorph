@@ -6,8 +6,8 @@ Fast English morphological analyzer written in Rust, the core of the
 - The analyses of a word form by a dictionary built from Wiktionary and a treebank, the most probable first: the lemma,
   the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features.
 - The dictionary finds a word in any case, and a lemma keeps the case of its entry: `NASA`, `I`. Rules analyze signs,
-  numbers, abbreviations, addresses and names by the shape of a token and weigh the analyses of a word with a capital
-  by the case of their lemmas: `May` is the month first.
+  numbers, abbreviations, addresses and names by the shape of a token and weigh the analyses of a word by the case of
+  their lemmas: `apple` is the fruit first, `May` the month.
 - The forms of the lexeme of an analysis and the form with given features: `geese` in the singular is `goose`, `walk`
   in the past `walked`.
 - The analyses of the words of a sentence ordered by a context model, a small BiLSTM of the dictionary: `book` of
