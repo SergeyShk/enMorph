@@ -9,6 +9,15 @@
 </p>
 
 <p align="center">
+  <a href="https://sergeyshk.github.io/enMorph/">Documentation</a> ·
+  <a href="https://pypi.org/project/enmorph/">PyPI</a> ·
+  <a href="https://crates.io/crates/enmorph">crates.io</a>
+</p>
+
+<p align="center">
+  <a href="https://pypi.org/project/enmorph/"><img src="https://img.shields.io/pypi/v/enmorph?logo=pypi&logoColor=FFE873" alt="Version"></a>
+  <a href="https://pypi.org/project/enmorph/"><img src="https://img.shields.io/pypi/pyversions/enmorph.svg?logo=python&logoColor=FFE873" alt="Supported Python versions"></a>
+  <a href="https://crates.io/crates/enmorph"><img src="https://img.shields.io/crates/v/enmorph?logo=rust" alt="Crate"></a>
   <a href="https://github.com/SergeyShk/enMorph/actions/workflows/ci.yml"><img src="https://github.com/SergeyShk/enMorph/actions/workflows/ci.yml/badge.svg" alt="Build"></a>
   <a href="https://github.com/astral-sh/ruff"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json" alt="Ruff"></a>
   <a href="https://github.com/SergeyShk/enMorph/blob/master/LICENSE.txt"><img src="https://img.shields.io/github/license/sergeyshk/enmorph.svg" alt="License"></a>
@@ -20,25 +29,22 @@
 
 It chooses the analysis of a word by its sentence with a small context model: its first analysis has the right part of speech, features and lemma for 93.27 % of the words of the test parts of UD English EWT and 87.92 % of GENTLE, against 94.37 % and 88.64 % for Stanza and 73.27 % and 68.85 % for spaCy. It analyzes 179 thousand tokens per second in context and 952 thousand without, 4.8 and 25 times faster than spaCy; it lemmatizes 2.3 times slower than simplemma, whose lemmas are right less often on the UD test sets of EWT, GUM and PUD. Parts of speech, features and lemmas follow the UD guidelines and the conventions of the EWT treebank, so the results can be compared with spaCy, Stanza and other UD tools.
 
-* **[Analyzer](https://github.com/SergeyShk/enMorph/blob/master/docs/analyzer.md)** - the analyses of a word form by probability, the analyses of a sentence in context, lists of words and lemmatization, documents of the [anySeg](https://github.com/SergeyShk/anySeg) segmenter, own words by a sample word
-* **[Universal Dependencies](https://github.com/SergeyShk/enMorph/blob/master/docs/analysis.md#parts-of-speech-and-features--ud-)** - parts of speech, features and lemmas by the UD guidelines and the conventions of the EWT treebank, the words of contractions as the segmenter splits them (`do` + `n't`); numbers, signs, abbreviations, addresses and names by rules, British and American spellings
-* **[Unknown words](https://github.com/SergeyShk/enMorph/blob/master/docs/analysis.md#unknown-words--guess-)** - analyses by a hyphen or by the ending, chosen by a small [model](https://github.com/SergeyShk/enMorph/blob/master/docs/models.md), and the forms of guessed words
-* **[Inflection](https://github.com/SergeyShk/enMorph/blob/master/docs/inflection.md)** - the forms of a lexeme and the form with given UD features: plurals, verb forms and degrees of comparison
-* **[The enmorph command](https://github.com/SergeyShk/enMorph/blob/master/docs/cli.md)** - lemmas, CoNLL-U, TSV or JSON Lines of text, tokens or CoNLL-U from files and the standard input
-* **[Comparison](https://github.com/SergeyShk/enMorph/blob/master/docs/comparison.md)** - accuracy, inflection and speed compared with simplemma, spaCy, Stanza and LemmInflect
-
-> [!WARNING]
-> Work in progress: versions `0.1.0.devN` are published on TestPyPI, and the documentation site appears with the first release; before 1.0 the API may change between versions.
+* **[Analyzer](https://sergeyshk.github.io/enMorph/analyzer/)** - the analyses of a word form by probability, the analyses of a sentence in context, lists of words and lemmatization, documents of the [anySeg](https://github.com/SergeyShk/anySeg) segmenter, own words by a sample word
+* **[Universal Dependencies](https://sergeyshk.github.io/enMorph/analysis/#ud)** - parts of speech, features and lemmas by the UD guidelines and the conventions of the EWT treebank, the words of contractions as the segmenter splits them (`do` + `n't`); numbers, signs, abbreviations, addresses and names by rules, British and American spellings
+* **[Unknown words](https://sergeyshk.github.io/enMorph/analysis/#guess)** - analyses by a hyphen or by the ending, chosen by a small [model](https://sergeyshk.github.io/enMorph/models/), and the forms of guessed words
+* **[Inflection](https://sergeyshk.github.io/enMorph/inflection/)** - the forms of a lexeme and the form with given UD features: plurals, verb forms and degrees of comparison
+* **[The enmorph command](https://sergeyshk.github.io/enMorph/cli/)** - lemmas, CoNLL-U, TSV or JSON Lines of text, tokens or CoNLL-U from files and the standard input
+* **[Comparison](https://sergeyshk.github.io/enMorph/comparison/)** - accuracy, inflection and speed compared with simplemma, spaCy, Stanza and LemmInflect
 
 ## Installation
 
-Python 3.11 or newer is required. Pre-release versions are published only on TestPyPI:
+Python 3.11 or newer is required:
 
 ```bash
-pip install --index-url https://test.pypi.org/simple/ --pre enmorph
+pip install enmorph
 ```
 
-Wheels are built for Linux (Alpine included), macOS and Windows and for the free-threaded Python 3.14t and 3.15t; on other platforms building from source requires [Rust](https://www.rust-lang.org/tools/install) 1.88 or newer. See the [Installation](https://github.com/SergeyShk/enMorph/blob/master/docs/installation.md) page.
+Wheels are built for Linux (Alpine included), macOS and Windows and for the free-threaded Python 3.14t and 3.15t; on other platforms building from source requires [Rust](https://www.rust-lang.org/tools/install) 1.88 or newer. See the [Installation](https://sergeyshk.github.io/enMorph/installation/) page.
 
 ## Usage
 
@@ -68,7 +74,7 @@ The `enmorph` command analyzes text from files and the standard input and writes
 echo "The children didn't see it." | enmorph  # the child do not see it .
 ```
 
-The analyzer, the analyses, the forms of a lexeme and the command are described on the [Analyzer](https://github.com/SergeyShk/enMorph/blob/master/docs/analyzer.md), [Word analysis](https://github.com/SergeyShk/enMorph/blob/master/docs/analysis.md), [Inflection](https://github.com/SergeyShk/enMorph/blob/master/docs/inflection.md) and [enmorph command](https://github.com/SergeyShk/enMorph/blob/master/docs/cli.md) pages.
+The analyzer, the analyses, the forms of a lexeme and the command are described on the [Analyzer](https://sergeyshk.github.io/enMorph/analyzer/), [Word analysis](https://sergeyshk.github.io/enMorph/analysis/), [Inflection](https://sergeyshk.github.io/enMorph/inflection/) and [enmorph command](https://sergeyshk.github.io/enMorph/cli/) pages.
 
 ## Development
 

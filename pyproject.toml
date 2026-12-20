@@ -48,7 +48,7 @@ enmorph = "enmorph.__main__:main"
 [project.urls]
 Homepage = "https://github.com/SergeyShk/enMorph"
 Repository = "https://github.com/SergeyShk/enMorph"
-Documentation = "https://github.com/SergeyShk/enMorph/tree/master/docs"
+Documentation = "https://sergeyshk.github.io/enMorph/"
 Issues = "https://github.com/SergeyShk/enMorph/issues"
 Changelog = "https://github.com/SergeyShk/enMorph/releases"
 

@@ -6,8 +6,10 @@ authors:
   - family-names: Shkarin
     given-names: Sergey
     email: kouki.sergey@gmail.com
+version: 0.1.0
+date-released: 2026-12-20
 repository-code: "https://github.com/SergeyShk/enMorph"
-url: "https://github.com/SergeyShk/enMorph/tree/master/docs"
+url: "https://sergeyshk.github.io/enMorph/"
 license: MIT
 keywords:
   - english
@@ -19,4 +21,4 @@ keywords:
   - universal dependencies
   - wiktionary
   - rust
-abstract: "enMorph is a morphological analyzer of English with a Rust core and a Python API: for a word form it finds the analyses in a dictionary - the lemma, the part of speech and the Universal Dependencies features - and gives the forms of a lexeme by their features. Work in progress."
+abstract: "enMorph is a morphological analyzer of English with a Rust core and a Python API. For a word form it finds the analyses in a dictionary built from the English Wiktionary - the lemma, the part of speech and the Universal Dependencies features following the UD guidelines and, where they are silent, the conventions of the EWT treebank - and orders them by probability by the counts of UD English EWT or, in a sentence, by a small context model trained on UD English EWT and GUM. Punctuation, numbers, abbreviations, addresses and names are analyzed by rules, unknown words are guessed by their hyphenated parts and endings, among whose forms a small model trained on the words of the dictionary chooses, and own words of a user are analyzed as a sample word of the dictionary. Every analysis gives the forms of its lexeme and the form with the requested features: plurals, verb forms and degrees of comparison. It annotates documents of the anySeg segmenter in context, and a command-line tool analyzes text in context."
