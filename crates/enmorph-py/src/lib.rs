@@ -1087,11 +1087,15 @@ impl Analyzer {
     ///     The analyses of analyze ordered by the context model: by the probability of their
     ///     part of speech and features in this sentence, so the first is the one the model chose by
     ///     the words around. Analyses that differ only in the lemma ("dog" and "Dog") share that
-    ///     probability by their probabilities in analyze and keep their order. The words are those
-    ///     of one sentence in order, each analyzed on its own ("do" and "n't", as anySeg gives
-    ///     "don't"); the first word with a letter or a digit starts the sentence, where a capital
-    ///     says nothing of the case of the lemma ("The", "May"). A sentence longer than 256 words
-    ///     is analyzed by parts of about 256. The analysis goes without the GIL
+    ///     probability by their probabilities in analyze and keep their order, and a guessed
+    ///     analysis also weighs by its probability in analyze. The analyses that the chosen
+    ///     analyses of the neighbors rule out are left out: "'s" before "been" or "got" and "'d"
+    ///     before a past participle are only "have" ("it's been", "I'd seen"), and "was" after "I"
+    ///     is of the first person. The words are those of one sentence in order, each analyzed on
+    ///     its own ("do" and "n't", as anySeg gives "don't"); the first word with a letter or a
+    ///     digit starts the sentence, where a capital says nothing of the case of the lemma ("The",
+    ///     "May"). A sentence longer than 256 words is analyzed by parts of about 256. The
+    ///     analysis goes without the GIL
     ///
     /// Arguments:
     ///     words (Iterable[str]): The words of the sentence

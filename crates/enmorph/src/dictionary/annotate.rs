@@ -104,9 +104,13 @@ impl Dictionary {
     /// context model of the dictionary, by the probability of their part of speech and features
     /// in the sentence. Analyses that differ only in the lemma or in features the model does not
     /// read (`dog` and `Dog`) share that probability by their probabilities without context and
-    /// keep their order. The first word with a letter or a digit starts the sentence, where a
-    /// capital says nothing of the case of the lemma (`The`, `May`); a sentence longer than
-    /// `SENTENCE_CHUNK` words is analyzed by parts. The model is read on the first call
+    /// keep their order, and a guess also weighs by its probability without context. The analyses
+    /// that the chosen analyses of the neighbors rule out are left out: `'s` before `been` or
+    /// `got` and `'d` before a past participle are only `have` (`it's been`, `I'd seen`), and
+    /// `was` after `I` is of the first person. The first word with a letter or a digit starts the
+    /// sentence, where a capital says nothing of the case of the lemma (`The`, `May`); a sentence
+    /// longer than `SENTENCE_CHUNK` words is analyzed by parts. The model is read on the first
+    /// call
     ///
     /// ```
     /// # #[cfg(feature = "bundled")] {
