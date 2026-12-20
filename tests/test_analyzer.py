@@ -794,6 +794,8 @@ def test_words_with_a_hyphen_are_guessed_by_their_last_part(morph):
     assert [(analysis.lemma, analysis.pos) for analysis in morph.analyze("mid-1980s")] == [
         ("mid-1980s", "NOUN")
     ]
+    # A plural with its share among the analyses of the last part: Paris is rarely of pari
+    assert morph.analyze("pro-Paris")[0].pos == "ADJ"
     indians = morph.analyze("non-Indians")[0]
     assert (indians.lemma, indians.pos, indians.feats) == (
         "non-Indian",
