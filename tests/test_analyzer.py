@@ -1278,9 +1278,13 @@ def test_analyze_sentence_by_the_neighbors(morph):
     assert {(analysis.lemma, analysis.pos) for analysis in sentence[1]} == {("have", "AUX")}
     assert morph.analyze_sentence(["I", "'d", "seen", "it"])[1][0].lemma == "have"
     assert morph.analyze_sentence(["I", "'d", "see", "it"])[1][0].lemma == "would"
-    was = morph.analyze_sentence(["I", "was", "happy", "."])[1]
-    assert {(analysis.lemma, analysis.feats["Person"]) for analysis in was} == {("be", "1")}
-    assert abs(sum(analysis.prob for analysis in was) - 1) < 1e-9
+    had = morph.analyze_sentence(["He", "'d", "been", "there", "before", "."])[1]
+    assert {analysis.lemma for analysis in had} == {"have"}
+    # Also where the model chose the analysis that fits
+    for adjective in ["happy", "appalled"]:
+        was = morph.analyze_sentence(["I", "was", adjective, "."])[1]
+        assert {(analysis.lemma, analysis.feats["Person"]) for analysis in was} == {("be", "1")}
+        assert abs(sum(analysis.prob for analysis in was) - 1) < 1e-9
 
 
 def test_analyze_sentence_in_capitals(morph):

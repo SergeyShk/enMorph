@@ -63,6 +63,10 @@ def test_words_of_a_token(morph, segmenter):
     ]:
         document = morph.annotate(segmenter.segment(text))
         assert columns(document)[:2] == expected, text
+    # A perfect after the token: `'s` is `has`
+    for text, at in [("There's been a mistake.", 1), ("The weather's been bad.", 2)]:
+        document = morph.annotate(segmenter.segment(text))
+        assert columns(document)[at] == ("'s", "have", "AUX"), text
 
 
 def test_start_of_a_sentence(morph, segmenter):
