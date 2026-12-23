@@ -1049,7 +1049,7 @@
 
 
 <h1 id="comparison">Comparison<a class="headerlink" href="#comparison" title="Permanent link">&para;</a></h1>
-<p>enMorph gives all the analyses of a word, the most probable first, and orders them by the sentence with its context model. In context its first analysis has the right part of speech, features and lemma all together for 93.27 % of the words of EWT and 87.92 % of GENTLE, new to all systems; Stanza is right for 94.37 % and 88.64 %, spaCy <code>en_core_web_sm</code> for 73.27 % and 68.85 %. Its lemma in context is right more often than that of every other system on EWT. Without context its first lemma is right more often than that of simplemma on EWT, GUM and PUD, and an analysis with the right part of speech and lemma is among its analyses for 96-99 % of words. It analyzes 179 thousand tokens per second in context, 4.8 times faster than spaCy, and 952 thousand without, answers a short text together with loading in 3.1 ms, and every further process with the same dictionary adds 6.0 MB of memory.</p>
+<p>enMorph gives all the analyses of a word, the most probable first, and orders them by the sentence with its context model. In context its first analysis has the right part of speech, features and lemma all together for 93.26 % of the words of EWT and 87.97 % of GENTLE, new to all systems; Stanza is right for 94.37 % and 88.64 %, spaCy <code>en_core_web_sm</code> for 73.27 % and 68.85 %. Its lemma in context is right more often than that of every other system on EWT. Without context its first lemma is right more often than that of simplemma on all four sets, and an analysis with the right part of speech and lemma is among its analyses for 96-99 % of words. It analyzes 179 thousand tokens per second in context, 4.8 times faster than spaCy, and 952 thousand without, answers a short text together with loading in 3.1 ms, and every further process with the same dictionary adds 6.0 MB of memory.</p>
 <h2 id="quality">Quality<a class="headerlink" href="#quality" title="Permanent link">&para;</a></h2>
 <p>The gold standard is the test parts of the <a href="https://github.com/UniversalDependencies/UD_English-EWT">UD English EWT</a>, <a href="https://github.com/UniversalDependencies/UD_English-GUM">GUM</a>, <a href="https://github.com/UniversalDependencies/UD_English-PUD">PUD</a> and <a href="https://github.com/UniversalDependencies/UD_English-GENTLE">GENTLE</a> treebanks from the UD 2.19 release: web texts, texts of many genres, sentences of news and Wikipedia, and eight unusual genres, from dictionary entries and legal texts to poetry and mathematical proofs. Every system gets their words, with <code>don't</code> as <code>do</code> and <code>n't</code>, and enMorph in context gets the tokens of a sentence, a multiword token with its words, as <a href="../analyzer/#annotate"><code>annotate</code></a> takes a document; punctuation is not counted, and lemmas are compared ignoring case. The treebanks follow different conventions, so systems should be compared on the same set rather than sets against each other.</p>
 <p>EWT is the home set of enMorph, which takes its conventions and the frequencies of its analyses from its training part, and of Stanza. The context model of enMorph also learned from the training part of GUM of the genres with open texts, and the default Stanza model from the whole training part of GUM and from the test part of PUD, so Stanza has seen the sentences of PUD. GENTLE is new to all systems. spaCy <code>en_core_web_sm</code> is trained on OntoNotes 5 rather than on UD treebanks.</p>
@@ -1068,17 +1068,17 @@
 <tbody>
 <tr>
 <td style="text-align: left;">enMorph</td>
-<td style="text-align: left;">98.02</td>
-<td style="text-align: left;">97.99</td>
-<td style="text-align: left;">98.26</td>
-<td style="text-align: left;">96.92</td>
+<td style="text-align: left;">98.14</td>
+<td style="text-align: left;">98.08</td>
+<td style="text-align: left;">98.41</td>
+<td style="text-align: left;">97.17</td>
 </tr>
 <tr>
 <td style="text-align: left;">enMorph in context</td>
 <td style="text-align: left;"><strong>98.72</strong></td>
-<td style="text-align: left;">98.93</td>
-<td style="text-align: left;">98.99</td>
-<td style="text-align: left;">98.10</td>
+<td style="text-align: left;">98.94</td>
+<td style="text-align: left;">99.02</td>
+<td style="text-align: left;">98.14</td>
 </tr>
 <tr>
 <td style="text-align: left;">simplemma</td>
@@ -1123,16 +1123,16 @@
 <tbody>
 <tr>
 <td style="text-align: left;">enMorph</td>
-<td style="text-align: left;">88.20</td>
-<td style="text-align: left;">88.64</td>
-<td style="text-align: left;">82.98</td>
+<td style="text-align: left;">88.49</td>
+<td style="text-align: left;">89.02</td>
+<td style="text-align: left;">83.33</td>
 <td style="text-align: left;">98.61</td>
 </tr>
 <tr>
 <td style="text-align: left;">enMorph in context</td>
 <td style="text-align: left;">95.05</td>
-<td style="text-align: left;">95.99</td>
-<td style="text-align: left;">93.27</td>
+<td style="text-align: left;">96.00</td>
+<td style="text-align: left;">93.26</td>
 <td style="text-align: left;">-</td>
 </tr>
 <tr>
@@ -1166,16 +1166,16 @@
 <tbody>
 <tr>
 <td style="text-align: left;">enMorph</td>
-<td style="text-align: left;">88.19</td>
-<td style="text-align: left;">88.31</td>
-<td style="text-align: left;">82.98</td>
-<td style="text-align: left;">99.27</td>
+<td style="text-align: left;">88.53</td>
+<td style="text-align: left;">88.64</td>
+<td style="text-align: left;">83.37</td>
+<td style="text-align: left;">99.28</td>
 </tr>
 <tr>
 <td style="text-align: left;">enMorph in context</td>
 <td style="text-align: left;">96.04</td>
-<td style="text-align: left;">95.86</td>
-<td style="text-align: left;">94.10</td>
+<td style="text-align: left;">95.87</td>
+<td style="text-align: left;">94.11</td>
 <td style="text-align: left;">-</td>
 </tr>
 <tr>
@@ -1209,16 +1209,16 @@
 <tbody>
 <tr>
 <td style="text-align: left;">enMorph</td>
-<td style="text-align: left;">89.65</td>
-<td style="text-align: left;">90.34</td>
-<td style="text-align: left;">85.28</td>
+<td style="text-align: left;">89.94</td>
+<td style="text-align: left;">90.71</td>
+<td style="text-align: left;">85.66</td>
 <td style="text-align: left;">99.42</td>
 </tr>
 <tr>
 <td style="text-align: left;">enMorph in context</td>
 <td style="text-align: left;">95.49</td>
 <td style="text-align: left;">96.16</td>
-<td style="text-align: left;">93.81</td>
+<td style="text-align: left;">93.84</td>
 <td style="text-align: left;">-</td>
 </tr>
 <tr>
@@ -1252,16 +1252,16 @@
 <tbody>
 <tr>
 <td style="text-align: left;">enMorph</td>
-<td style="text-align: left;">83.10</td>
-<td style="text-align: left;">87.15</td>
-<td style="text-align: left;">78.21</td>
+<td style="text-align: left;">83.98</td>
+<td style="text-align: left;">88.01</td>
+<td style="text-align: left;">79.09</td>
 <td style="text-align: left;">96.28</td>
 </tr>
 <tr>
 <td style="text-align: left;">enMorph in context</td>
-<td style="text-align: left;">90.37</td>
-<td style="text-align: left;">93.31</td>
-<td style="text-align: left;">87.92</td>
+<td style="text-align: left;">90.39</td>
+<td style="text-align: left;">93.34</td>
+<td style="text-align: left;">87.97</td>
 <td style="text-align: left;">-</td>
 </tr>
 <tr>
@@ -1451,7 +1451,7 @@
 <h2 id="method">How it was measured<a class="headerlink" href="#method" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Quality, inflection and text analysis - the <a href="https://github.com/SergeyShk/enMorph/blob/master/scripts/compare.py"><code>scripts/compare.py</code></a> script: <code>uv run --with-editable . scripts/compare.py target/compare --chart docs/img/speed.svg</code>. It installs the systems into a separate environment with the versions of all packages pinned in <code>scripts/compare.py.lock</code> (enMorph - the build of the repository, or a wheel with <code>uv run --with dist/enmorph-*.whl</code>), downloads the treebank test parts and the Stanza model with checksum verification before measuring and analyzes the gold words; enMorph in context annotates a document of the gold tokens, with the words of the multiword tokens and the gold sentences. Inflection - the 2,951, 4,082, 3,418 and 2,078 words of EWT, GUM, PUD and GENTLE of these forms, without the present subjunctive (<code>that they be</code>), typos, foreign words, abbreviations, words of multiword tokens, modal verbs and words of other signs than letters and hyphens.</li>
-<li>Versions: Python 3.11, enMorph 0.1.0, simplemma 2.0.0, spaCy 3.8.21 with the en_core_web_sm 3.8.0 model without the parser and NER, Stanza 1.15.1 with the default model on the CPU (torch 2.15.0), LemmInflect 0.2.4. Computer - Apple M3 Pro, macOS 26, with other applications running (load average 3-4), so the speeds are an order of magnitude.</li>
+<li>Versions: Python 3.11, enMorph 0.1.1 (its speed, loading and memory - 0.1.0, which 0.1.1 does not change), simplemma 2.0.0, spaCy 3.8.21 with the en_core_web_sm 3.8.0 model without the parser and NER, Stanza 1.15.1 with the default model on the CPU (torch 2.15.0), LemmInflect 0.2.4. Computer - Apple M3 Pro, macOS 26, with other applications running (load average 3-4), so the speeds are an order of magnitude.</li>
 <li>Text analysis speed - the 25,094 words of the EWT test part with punctuation: tokens per second - the best of two analyses of the whole part after loading, chart points - the best of three runs of importing, loading and analyzing the first 10-25,000 words in a new process. Only the call of the system is measured: enMorph <code>analyze_many</code> of all the words and in context <code>annotate</code> of the document, simplemma <code>lemmatize</code> of each word with an empty cache, spaCy <code>nlp.pipe</code> of the sentences, Stanza the whole text; enMorph and simplemma run in one thread, spaCy and Stanza with their default settings.</li>
 <li>Operations - the 21,998 words of the EWT test part without punctuation, for <code>analyze_sentence</code> its 2,077 sentences of 24,740 tokens with punctuation, a multiword token as one token; the best of three runs in one thread, except the row with threads; nouns and verbs - the lexemes of the gold lemmas of the 4,012 nouns and 2,604 verbs. Loading and memory - importing, creating the analyzer and the first analysis, the growth of the resident memory of the process (<code>ps -o rss</code>), the median of seven runs; a further process - the growth of the memory the process does not share with others (USS), in each of four <code>multiprocessing</code> processes that load the system and analyze 200 sentences.</li>
 </ul>

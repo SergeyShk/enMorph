@@ -24,16 +24,16 @@
 <rect x="238.0" y="246" width="194" height="42" rx="6" fill="white" stroke="#66bb6a" stroke-width="1.5"/>
 <text x="335.0" y="264.0" font-size="15" fill="#212121" text-anchor="middle">Can · &lt;0.01</text>
 <text x="335.0" y="281.0" font-size="12" fill="#6b6b6b" text-anchor="middle">name, singular</text>
-<text x="335.0" y="300.0" font-size="13" fill="#6b6b6b" text-anchor="middle">+ 10</text>
+<text x="335.0" y="300.0" font-size="13" fill="#6b6b6b" text-anchor="middle">+ 9</text>
 <text x="545.0" y="136.0" font-size="19" fill="#212121" font-weight="bold" text-anchor="middle">fish</text>
 <rect x="448.0" y="150" width="194" height="42" rx="6" fill="white" stroke="#66bb6a" stroke-width="1.5"/>
-<text x="545.0" y="168.0" font-size="15" fill="#212121" text-anchor="middle">fish · 0.57</text>
+<text x="545.0" y="168.0" font-size="15" fill="#212121" text-anchor="middle">fish · 0.68</text>
 <text x="545.0" y="185.0" font-size="12" fill="#6b6b6b" text-anchor="middle">noun, singular</text>
 <rect x="448.0" y="198" width="194" height="42" rx="6" fill="white" stroke="#66bb6a" stroke-width="1.5"/>
-<text x="545.0" y="216.0" font-size="15" fill="#212121" text-anchor="middle">fish · 0.25</text>
+<text x="545.0" y="216.0" font-size="15" fill="#212121" text-anchor="middle">fish · 0.29</text>
 <text x="545.0" y="233.0" font-size="12" fill="#6b6b6b" text-anchor="middle">noun, plural</text>
 <rect x="448.0" y="246" width="194" height="42" rx="6" fill="white" stroke="#66bb6a" stroke-width="1.5"/>
-<text x="545.0" y="264.0" font-size="15" fill="#212121" text-anchor="middle">Fish · 0.13</text>
+<text x="545.0" y="264.0" font-size="15" fill="#212121" text-anchor="middle">Fish · 0.02</text>
 <text x="545.0" y="281.0" font-size="12" fill="#6b6b6b" text-anchor="middle">name, singular</text>
 <text x="545.0" y="300.0" font-size="13" fill="#6b6b6b" text-anchor="middle">+ 8</text>
 <text x="755.0" y="136.0" font-size="19" fill="#212121" font-weight="bold" text-anchor="middle">.</text>
