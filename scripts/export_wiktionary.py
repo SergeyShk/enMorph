@@ -15,7 +15,8 @@ Description:
     one (`ain't`) and `_` for a main form; the place is the number of the row in the table of its
     lexeme, the headword first, `_` for a row that only another entry gives. The spellings of a
     region link lemmas of one part of speech both ways (`colour` and `color`) in rows "lemma, part
-    of speech, lemma" in lower case. Only the standard library is needed.
+    of speech, lemma" in lower case. The senses in use of every lemma are counted in rows "lemma,
+    part of speech, number". Only the standard library is needed.
 
 Example:
     uv run python scripts/export_wiktionary.py target/wiktionary
@@ -32,6 +33,7 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -102,6 +104,10 @@ OLD = OBSOLETE | NONSTANDARD
 KINDS = ["_", "variant", "nonstandard", "old"]
 # Tags of a form that another form with the same features usually replaces
 RARE = {"rare", "uncommon"}
+# Tags of a sense that is hardly in use; a dated or a colloquial one still is (`neurosis`, `gent`)
+UNUSED = (OLD | RARE | {"misspelling"}) - {"colloquial", "dated"}
+# Numbers of homonyms that wiktextract leaves in a reference (`vide¹`)
+HOMONYM_NUMBERS = "¹²³⁴⁵⁶⁷⁸⁹"
 # Tags of the region of a spelling: `colour` is Commonwealth, `color` US
 REGIONS = {
     "American",
@@ -140,6 +146,8 @@ MAX_WORD = 64
 TABLE_ROWS = 10_000
 # Archaic forms that the table of `be` gives without tags
 ARCHAIC = {("be", "VERB", "art"), ("be", "VERB", "'rt")}
+# The word that an old spelling stands for, which its table and the entry of the word take for its past
+WRONG = {("proove", "VERB", "prove")}
 # Forms that go first in their cells with these features, though the page gives them after a
 # rarer homonym of another etymology: `stuck` of `stick` (to adhere), not `sticked` (to furnish
 # with sticks), `bore` of `bear` in the past, though `born` in the participle
@@ -448,7 +456,10 @@ def form_of_lemmas(targets: list[str]) -> list[str]:
         list[str]: The lemmas; `better` is the comparative of `good and well`
     """
     return [
-        lemma for target in targets[:1] for name in target.split(" and ") if (lemma := clean(name))
+        lemma
+        for target in targets[:1]
+        for name in target.split(" and ")
+        if (lemma := clean(name.rstrip(HOMONYM_NUMBERS)))
     ]
 
 
@@ -686,6 +697,33 @@ def spellings(entries: Iterable[Entry]) -> set[tuple[str, str, str]]:
     return links
 
 
+def senses(entries: Iterable[Entry]) -> Counter[tuple[str, str]]:
+    """
+    How many senses of every lemma are in use
+
+    Arguments:
+        entries (Iterable[Entry]): Entries of the snapshot
+
+    Returns:
+        Counter[tuple[str, str]]: Lemma and part of speech with the number of its senses, but for
+        those that name a form or a spelling of another word, not its abbreviation (`dorm`), and
+        those of `UNUSED`
+    """
+    counts: Counter[tuple[str, str]] = Counter()
+    for entry in entries:
+        word, pos = clean(entry["word"]), PARTS_OF_SPEECH.get(entry["pos"])
+        if word is None or pos is None:
+            continue
+        used = 0
+        for sense in entry["senses"]:
+            tags = set(sense["tags"])
+            respelled = sense["alt_of"] and "abbreviation" not in tags
+            used += not (sense["form_of"] or respelled or UNUSED & tags)
+        if used:
+            counts[word, pos] += used
+    return counts
+
+
 def snapshot_entries(path: Path) -> Iterator[Entry]:
     """
     Entries of the snapshot
@@ -843,6 +881,8 @@ def rows(
             if min(len(lemma), len(form)) == 1 and form != lemma.lower():
                 continue
             row = (lemma, pos, form, feats)
+            if row[:3] in WRONG:
+                continue
             kinds[row] = better(kind, kinds.get(row, kind))
             if place is not None:
                 places[row] = min(place, places.get(row, place))
@@ -910,7 +950,8 @@ def unlisted(kinds: dict[conventions.Row, str], ranks: dict[conventions.Row, str
 
 def export(output: Path, snapshot: Path | None = None) -> int:
     """
-    Writing the table, the spellings of regions and the description of the sources
+    Writing the table, the spellings of regions, the senses in use and the description of the
+    sources
 
     Arguments:
         output (Path): Directory of the export
@@ -941,6 +982,11 @@ def export(output: Path, snapshot: Path | None = None) -> int:
     with (output / "variants.tsv").open("w", encoding="utf-8", newline="\n") as out:
         out.writelines(
             "\t".join(link) + "\n" for link in sorted(spellings(snapshot_entries(path)))
+        )
+    with (output / "senses.tsv").open("w", encoding="utf-8", newline="\n") as out:
+        out.writelines(
+            f"{lemma}\t{pos}\t{count}\n"
+            for (lemma, pos), count in sorted(senses(snapshot_entries(path)).items())
         )
     meta = {
         "source": "Wiktionary",

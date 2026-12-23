@@ -37,7 +37,7 @@ Parts of speech, features and lemmas follow the [Universal Dependencies](https:/
 - `be`, `have` and `do` have both `AUX` and `VERB` analyses, modal verbs are `AUX` with `VerbForm=Fin`;
 - a past participle has two analyses, with `Voice=Pass` and without, and a participle used as an adjective is also an `ADJ` with itself as the lemma (`broken`);
 - a finite verb has `Mood`, `Tense`, `Person` and `Number` (`went` is the past of `go` in every person), a proper name has `Number`, and its lemma has a capital letter: `london` and `London` are `London`, `nasa` is `NASA`;
-- numbers in digits are `NUM` with `NumForm=Digit` (`1,000` is `1000`), Roman numerals have `NumForm=Roman`, ordinals and decades in digits (`4th`, `1990s`) have `NumForm=Combi`;
+- numbers in digits are `NUM` with `NumForm=Digit` (`1,000` is `1000`), Roman numerals (`XIV`, `iii`) have `NumForm=Roman`, ordinals and decades in digits (`4th`, `1990s`) have `NumForm=Combi`;
 - punctuation is `PUNCT` with plain characters in the lemma (`“` is `"`, `…` is `...`), currency and other signs are `SYM`, e-mail and web addresses, hashtags and mentions are `PROPN`;
 - abbreviations of months and days are `PROPN` with the full name as the lemma and `Abbr=Yes` (`Sept.` is `September`), `AM` and `p.m.` are `NOUN` with the lemmas `a.m.` and `p.m.`.
 
@@ -45,22 +45,22 @@ If the part of speech of a word depends on context, the word has all of them: `t
 
 ## Order of analyses { #order }
 
-Analyses go from the most probable to the least. `prob` is the share of an analysis among the analyses of the word, by how often the training part of UD English EWT has it. For a word the treebank has not seen, the shares are equal and the order is a guess by the ending of the word and the most common features; a British or American spelling gets the shares of the other spelling instead (`colour` those of `color`), and a form of several verbs that the treebank has seen in other forms gets shares by the frequency of the verbs, and an archaic analysis that the treebank has not seen gives way to the words in use (`bee` is first the insect, not an old form of `be`). In [`analyze_sentence`](analyzer.md#analyze_sentence) `prob` is the share in the context of the sentence.
+Analyses go from the most probable to the least. `prob` is the share of an analysis among the analyses of the word, by how often the training part of UD English EWT has it. For a word the treebank has not seen, the shares are equal and the order is a guess by the ending of the word, the most common features and how common the lemma is: how often the treebank has it in all its forms and how many senses in use Wiktionary gives it (`raises` is first a form of `raise`, not of the rare noun `rais`); a British or American spelling gets the shares of the other spelling instead (`colour` those of `color`), and a form of several verbs that the treebank has seen in other forms gets shares by the frequency and the senses of the verbs, and an archaic analysis that the treebank has not seen gives way to the words in use (`bee` is first the insect, not an old form of `be`). In [`analyze_sentence`](analyzer.md#analyze_sentence) `prob` is the share in the context of the sentence.
 
 The case of the word changes the order: the analyses are weighed by the case of their lemmas, so `apple` is first the fruit and `Apple` the company, `May` is first the month and `US` the country, and a word with a capital or in capitals also gets a proper name with a small share if the dictionary has none (`Department`). A word with a capital or in capitals that the dictionary does not have is first a proper name, as is a lowercase word with a capital inside (`wikiHow`), and a code of letters and digits (`x33907`, `32A`) is a noun or a name. A rule may outweigh the dictionary: the analyses of the dictionary for `Sept.` stay with the probability 0, and an ordinal or a decade in digits (`4th`, `1990s`) has only the analyses of the rules.
 
 === "Code"
 
     ``` python
-    [(a.lemma, a.pos, round(a.prob, 3)) for a in morph.analyze("better")][:3]
+    [(a.lemma, a.pos, round(a.prob, 3)) for a in morph.analyze("better")][:2]
     [(a.lemma, a.pos, round(a.prob, 3)) for a in morph.analyze("May")][:2]
     ```
 
 === "Result"
 
     ```
-    [('good', 'ADJ', 0.761), ('well', 'ADV', 0.223), ('better', 'NOUN', 0.005)]
-    [('May', 'PROPN', 0.775), ('may', 'AUX', 0.224)]
+    [('good', 'ADJ', 0.773), ('well', 'ADV', 0.227)]
+    [('May', 'PROPN', 0.778), ('may', 'AUX', 0.222)]
     ```
 
 ## Unknown words { #guess }

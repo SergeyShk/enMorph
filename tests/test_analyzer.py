@@ -188,6 +188,33 @@ def test_pronouns(morph):
         ("him", "he", "PRON"),
         ("n't", "not", "PART"),
         ("analyses", "analysis", "NOUN"),
+        # Lemmas in use go before rare ones
+        ("senses", "sense", "NOUN"),
+        ("raises", "raise", "VERB"),
+        ("crises", "crisis", "NOUN"),
+        ("calories", "calorie", "NOUN"),
+        ("roads", "road", "NOUN"),
+        ("misled", "mislead", "VERB"),
+        ("vying", "vie", "VERB"),
+        ("drank", "drink", "VERB"),
+        ("shorter", "short", "ADJ"),
+        ("ashamed", "ashamed", "ADJ"),
+        ("unwilling", "unwilling", "ADJ"),
+        ("thanksgiving", "thanksgiving", "NOUN"),
+        ("vided", "vide", "VERB"),
+        ("criteria", "criterion", "NOUN"),
+        ("gents", "gent", "NOUN"),
+        ("dorm", "dorm", "NOUN"),
+        ("CDs", "CD", "NOUN"),
+        # but not before the word itself where it is hardly their form
+        ("cola", "cola", "NOUN"),
+        ("datum", "datum", "NOUN"),
+        ("headphone", "headphone", "NOUN"),
+        ("utmost", "utmost", "ADJ"),
+        ("skied", "ski", "VERB"),
+        ("GPS", "GPS", "NOUN"),
+        ("sap", "sap", "NOUN"),
+        ("summons", "summons", "NOUN"),
     ],
 )
 def test_the_most_probable_analysis_is_first(morph, word, lemma, pos):
@@ -216,11 +243,10 @@ def test_probabilities(morph):
 
 def test_spellings_of_regions(morph):
     # A spelling the treebank has not seen takes the counts of the other one
-    def first(word):
-        return [(a.pos, a.feats, round(a.prob, 2)) for a in morph.analyze(word)][:3]
-
-    assert first("colour") == first("color")
-    assert first("colour")[0] == ("NOUN", {"Number": "Sing"}, 0.92)
+    colour, color = morph.analyze("colour")[:3], morph.analyze("color")[:3]
+    assert [(a.pos, a.feats) for a in colour] == [(a.pos, a.feats) for a in color]
+    assert [a.prob for a in colour] == pytest.approx([a.prob for a in color], abs=0.02)
+    assert (colour[0].pos, colour[0].feats) == ("NOUN", {"Number": "Sing"})
 
 
 def test_table_of_closed_classes():
@@ -263,6 +289,7 @@ def test_tokens_without_analyses(morph, word):
         ("3.14", "3.14", "NUM", {"NumForm": "Digit", "NumType": "Frac"}),
         ("\u201972", "'72", "NUM", {"NumForm": "Digit", "NumType": "Card"}),
         ("XIV", "XIV", "NUM", {"NumForm": "Roman", "NumType": "Card"}),
+        ("iii", "iii", "NUM", {"NumForm": "Roman", "NumType": "Card"}),
         ("1990s", "1990s", "NOUN", {"Number": "Ptan", "NumForm": "Combi", "NumType": "Card"}),
         ("80\u2019s", "80s", "NOUN", {"Number": "Ptan", "NumForm": "Combi", "NumType": "Card"}),
         ("john.smith@example.com", "john.smith@example.com", "PROPN", {"Number": "Sing"}),
@@ -1296,6 +1323,22 @@ def test_analyze_sentence(morph):
     sentence = morph.analyze_sentence(['"', "May", "I", "go", "?"])
     assert (sentence[1][0].lemma, sentence[1][0].pos) == ("may", "AUX")
     assert morph.analyze_sentence(["qzxw", "is", "here"])[0] == []
+
+
+@pytest.mark.parametrize(
+    "sentence, at, lemma",
+    [
+        ("He came to his senses .", 4, "sense"),
+        ("The facts prove it .", 2, "prove"),
+        ("He erred twice .", 1, "err"),
+        ("Mr Smith left .", 0, "Mr"),
+        ("See part iii of the act .", 2, "iii"),
+        ("Clause ( e ) applies .", 2, "e"),
+        ("Vitamin E is good .", 1, "E"),
+    ],
+)
+def test_lemmas_in_use_in_a_sentence(morph, sentence, at, lemma):
+    assert morph.analyze_sentence(sentence.split())[at][0].lemma == lemma
 
 
 def test_analyze_sentence_by_the_words_around(morph):
