@@ -25,7 +25,7 @@ Exceptions:
 === "Result"
 
     ```
-    Analysis(word='children', lemma='child', pos='NOUN', feats={'Number': 'Plur'}, prob=0.987016, source='dictionary')
+    Analysis(word='children', lemma='child', pos='NOUN', feats={'Number': 'Plur'}, prob=0.997486, source='dictionary')
     ```
 
 ## Parameters { #parameters }
@@ -73,7 +73,7 @@ Exceptions:
 === "Result"
 
     ```
-    [('walk', 'VERB', 0.796), ('walk', 'NOUN', 0.203), ('Walks', 'PROPN', 0.001)]
+    [('walk', 'VERB', 0.921), ('walk', 'NOUN', 0.079), ('Walks', 'PROPN', 0.0)]
     [('Qzxw', 'PROPN', 'rule')]
     [('glorpy', 'ADJ', 'guess'), ('glorpey', 'ADJ', 'guess')]
     []

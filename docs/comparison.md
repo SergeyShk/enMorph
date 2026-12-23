@@ -1,6 +1,6 @@
 # Comparison
 
-enMorph gives all the analyses of a word, the most probable first, and orders them by the sentence with its context model. In context its first analysis has the right part of speech, features and lemma all together for 93.27 % of the words of EWT and 87.92 % of GENTLE, new to all systems; Stanza is right for 94.37 % and 88.64 %, spaCy `en_core_web_sm` for 73.27 % and 68.85 %. Its lemma in context is right more often than that of every other system on EWT. Without context its first lemma is right more often than that of simplemma on EWT, GUM and PUD, and an analysis with the right part of speech and lemma is among its analyses for 96-99 % of words. It analyzes 179 thousand tokens per second in context, 4.8 times faster than spaCy, and 952 thousand without, answers a short text together with loading in 3.1 ms, and every further process with the same dictionary adds 6.0 MB of memory.
+enMorph gives all the analyses of a word, the most probable first, and orders them by the sentence with its context model. In context its first analysis has the right part of speech, features and lemma all together for 93.26 % of the words of EWT and 87.97 % of GENTLE, new to all systems; Stanza is right for 94.37 % and 88.64 %, spaCy `en_core_web_sm` for 73.27 % and 68.85 %. Its lemma in context is right more often than that of every other system on EWT. Without context its first lemma is right more often than that of simplemma on all four sets, and an analysis with the right part of speech and lemma is among its analyses for 96-99 % of words. It analyzes 179 thousand tokens per second in context, 4.8 times faster than spaCy, and 952 thousand without, answers a short text together with loading in 3.1 ms, and every further process with the same dictionary adds 6.0 MB of memory.
 
 ## Quality { #quality }
 
@@ -14,8 +14,8 @@ The share of words with the right lemma, %; for enMorph - the lemma of the first
 
 | System | EWT | GUM | PUD | GENTLE |
 | :----- | :-- | :-- | :-- | :----- |
-| enMorph | 98.02 | 97.99 | 98.26 | 96.92 |
-| enMorph in context | **98.72** | 98.93 | 98.99 | 98.10 |
+| enMorph | 98.13 | 98.09 | 98.40 | 97.15 |
+| enMorph in context | **98.72** | 98.95 | 99.02 | 98.14 |
 | simplemma | 97.06 | 97.50 | 97.83 | 97.01 |
 | spaCy en_core_web_sm | 96.77 | 97.11 | 97.73 | 96.64 |
 | Stanza | 98.47 | **99.32** | **99.35** | **98.38** |
@@ -32,8 +32,8 @@ The share of words with the right part of speech, features (the universal featur
 
     | System | Part of speech | Features | All together | Oracle |
     | :----- | :------------- | :------- | :----------- | :----- |
-    | enMorph | 88.20 | 88.64 | 82.98 | 98.61 |
-    | enMorph in context | 95.05 | 95.99 | 93.27 | - |
+    | enMorph | 88.45 | 88.97 | 83.28 | 98.61 |
+    | enMorph in context | 95.05 | 96.00 | 93.26 | - |
     | spaCy en_core_web_sm | 90.48 | 79.25 | 73.27 | - |
     | Stanza | **96.43** | **97.05** | **94.37** | - |
 
@@ -41,8 +41,8 @@ The share of words with the right part of speech, features (the universal featur
 
     | System | Part of speech | Features | All together | Oracle |
     | :----- | :------------- | :------- | :----------- | :----- |
-    | enMorph | 88.19 | 88.31 | 82.98 | 99.27 |
-    | enMorph in context | 96.04 | 95.86 | 94.10 | - |
+    | enMorph | 88.54 | 88.61 | 83.39 | 99.28 |
+    | enMorph in context | 96.04 | 95.87 | 94.12 | - |
     | spaCy en_core_web_sm | 92.83 | 79.43 | 75.21 | - |
     | Stanza | **97.63** | **97.27** | **95.92** | - |
 
@@ -50,8 +50,8 @@ The share of words with the right part of speech, features (the universal featur
 
     | System | Part of speech | Features | All together | Oracle |
     | :----- | :------------- | :------- | :----------- | :----- |
-    | enMorph | 89.65 | 90.34 | 85.28 | 99.42 |
-    | enMorph in context | 95.49 | 96.16 | 93.81 | - |
+    | enMorph | 89.90 | 90.70 | 85.61 | 99.42 |
+    | enMorph in context | 95.49 | 96.16 | 93.84 | - |
     | spaCy en_core_web_sm | 93.40 | 82.36 | 78.01 | - |
     | Stanza | **97.69** | **98.21** | **96.57** | - |
 
@@ -59,8 +59,8 @@ The share of words with the right part of speech, features (the universal featur
 
     | System | Part of speech | Features | All together | Oracle |
     | :----- | :------------- | :------- | :----------- | :----- |
-    | enMorph | 83.10 | 87.15 | 78.21 | 96.28 |
-    | enMorph in context | 90.37 | 93.31 | 87.92 | - |
+    | enMorph | 83.67 | 87.72 | 78.85 | 96.28 |
+    | enMorph in context | 90.39 | 93.34 | 87.97 | - |
     | spaCy en_core_web_sm | 84.87 | 77.70 | 68.85 | - |
     | Stanza | **91.08** | **93.88** | **88.64** | - |
 
@@ -125,6 +125,6 @@ The dictionary file of enMorph is mapped into memory, so `multiprocessing` or jo
 ## How it was measured { #method }
 
 - Quality, inflection and text analysis - the [`scripts/compare.py`](https://github.com/SergeyShk/enMorph/blob/master/scripts/compare.py) script: `uv run --with-editable . scripts/compare.py target/compare --chart docs/img/speed.svg`. It installs the systems into a separate environment with the versions of all packages pinned in `scripts/compare.py.lock` (enMorph - the build of the repository, or a wheel with `uv run --with dist/enmorph-*.whl`), downloads the treebank test parts and the Stanza model with checksum verification before measuring and analyzes the gold words; enMorph in context annotates a document of the gold tokens, with the words of the multiword tokens and the gold sentences. Inflection - the 2,951, 4,082, 3,418 and 2,078 words of EWT, GUM, PUD and GENTLE of these forms, without the present subjunctive (`that they be`), typos, foreign words, abbreviations, words of multiword tokens, modal verbs and words of other signs than letters and hyphens.
-- Versions: Python 3.11, enMorph 0.1.0, simplemma 2.0.0, spaCy 3.8.21 with the en_core_web_sm 3.8.0 model without the parser and NER, Stanza 1.15.1 with the default model on the CPU (torch 2.15.0), LemmInflect 0.2.4. Computer - Apple M3 Pro, macOS 26, with other applications running (load average 3-4), so the speeds are an order of magnitude.
+- Versions: Python 3.11, enMorph 0.1.1 (its speed, loading and memory - 0.1.0, which 0.1.1 does not change), simplemma 2.0.0, spaCy 3.8.21 with the en_core_web_sm 3.8.0 model without the parser and NER, Stanza 1.15.1 with the default model on the CPU (torch 2.15.0), LemmInflect 0.2.4. Computer - Apple M3 Pro, macOS 26, with other applications running (load average 3-4), so the speeds are an order of magnitude.
 - Text analysis speed - the 25,094 words of the EWT test part with punctuation: tokens per second - the best of two analyses of the whole part after loading, chart points - the best of three runs of importing, loading and analyzing the first 10-25,000 words in a new process. Only the call of the system is measured: enMorph `analyze_many` of all the words and in context `annotate` of the document, simplemma `lemmatize` of each word with an empty cache, spaCy `nlp.pipe` of the sentences, Stanza the whole text; enMorph and simplemma run in one thread, spaCy and Stanza with their default settings.
 - Operations - the 21,998 words of the EWT test part without punctuation, for `analyze_sentence` its 2,077 sentences of 24,740 tokens with punctuation, a multiword token as one token; the best of three runs in one thread, except the row with threads; nouns and verbs - the lexemes of the gold lemmas of the 4,012 nouns and 2,604 verbs. Loading and memory - importing, creating the analyzer and the first analysis, the growth of the resident memory of the process (`ps -o rss`), the median of seven runs; a further process - the growth of the memory the process does not share with others (USS), in each of four `multiprocessing` processes that load the system and analyze 200 sentences.

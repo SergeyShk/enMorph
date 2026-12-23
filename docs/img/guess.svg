@@ -7,22 +7,22 @@
 <text x="186.0" y="132.0" font-size="12" fill="#6b6b6b" text-anchor="end">adverb</text>
 <rect x="202" y="94" width="146" height="48" fill="#2e7d32" fill-opacity="0.517"/>
 <text x="275.0" y="124.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">0.33</text>
-<rect x="352" y="94" width="146" height="48" fill="#2e7d32" fill-opacity="0.805"/>
-<text x="425.0" y="124.0" font-size="16" fill="white" font-weight="bold" text-anchor="middle">0.70</text>
+<rect x="352" y="94" width="146" height="48" fill="#2e7d32" fill-opacity="0.832"/>
+<text x="425.0" y="124.0" font-size="16" fill="white" font-weight="bold" text-anchor="middle">0.74</text>
 <rect x="354" y="96" width="142" height="44" fill="none" stroke="#212121" stroke-width="3" rx="4"/>
 <text x="186.0" y="166.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="end">zorbly</text>
 <text x="186.0" y="184.0" font-size="12" fill="#6b6b6b" text-anchor="end">adjective</text>
 <rect x="202" y="146" width="146" height="48" fill="#2e7d32" fill-opacity="0.784"/>
 <text x="275.0" y="176.0" font-size="16" fill="white" font-weight="bold" text-anchor="middle">0.67</text>
 <rect x="204" y="148" width="142" height="44" fill="none" stroke="#212121" stroke-width="3" rx="4"/>
-<rect x="352" y="146" width="146" height="48" fill="#2e7d32" fill-opacity="0.350"/>
-<text x="425.0" y="176.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">0.17</text>
+<rect x="352" y="146" width="146" height="48" fill="#2e7d32" fill-opacity="0.394"/>
+<text x="425.0" y="176.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">0.21</text>
 <text x="186.0" y="218.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="end">zorbly</text>
 <text x="186.0" y="236.0" font-size="12" fill="#6b6b6b" text-anchor="end">noun</text>
 <rect x="202" y="198" width="146" height="48" fill="#2e7d32" fill-opacity="0.000"/>
 <text x="275.0" y="228.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">0</text>
-<rect x="352" y="198" width="146" height="48" fill="#2e7d32" fill-opacity="0.295"/>
-<text x="425.0" y="228.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">0.13</text>
+<rect x="352" y="198" width="146" height="48" fill="#2e7d32" fill-opacity="0.169"/>
+<text x="425.0" y="228.0" font-size="16" fill="#212121" font-weight="bold" text-anchor="middle">0.05</text>
 <text x="30.0" y="278.0" font-size="13" fill="#6b6b6b" text-anchor="start">Shares of the analyses with the same lemma and part of speech: by the ending - the forms</text>
 <text x="30.0" y="296.0" font-size="13" fill="#6b6b6b" text-anchor="start">of the longest ending by their numbers of word forms, model - the probabilities of analyze</text>
 </svg>
