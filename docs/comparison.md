@@ -14,7 +14,7 @@ The share of words with the right lemma, %; for enMorph - the lemma of the first
 
 | System | EWT | GUM | PUD | GENTLE |
 | :----- | :-- | :-- | :-- | :----- |
-| enMorph | 98.13 | 98.09 | 98.40 | 97.15 |
+| enMorph | 98.13 | 98.09 | 98.41 | 97.15 |
 | enMorph in context | **98.72** | 98.95 | 99.02 | 98.14 |
 | simplemma | 97.06 | 97.50 | 97.83 | 97.01 |
 | spaCy en_core_web_sm | 96.77 | 97.11 | 97.73 | 96.64 |
@@ -50,7 +50,7 @@ The share of words with the right part of speech, features (the universal featur
 
     | System | Part of speech | Features | All together | Oracle |
     | :----- | :------------- | :------- | :----------- | :----- |
-    | enMorph | 89.90 | 90.70 | 85.61 | 99.42 |
+    | enMorph | 89.90 | 90.71 | 85.62 | 99.42 |
     | enMorph in context | 95.49 | 96.16 | 93.84 | - |
     | spaCy en_core_web_sm | 93.40 | 82.36 | 78.01 | - |
     | Stanza | **97.69** | **98.21** | **96.57** | - |

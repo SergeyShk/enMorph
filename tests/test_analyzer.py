@@ -202,6 +202,12 @@ def test_pronouns(morph):
         ("unwilling", "unwilling", "ADJ"),
         ("thanksgiving", "thanksgiving", "NOUN"),
         ("vided", "vide", "VERB"),
+        ("criteria", "criterion", "NOUN"),
+        # but not before the word itself where it is hardly their form
+        ("cola", "cola", "NOUN"),
+        ("datum", "datum", "NOUN"),
+        ("headphone", "headphone", "NOUN"),
+        ("utmost", "utmost", "ADJ"),
     ],
 )
 def test_the_most_probable_analysis_is_first(morph, word, lemma, pos):

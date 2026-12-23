@@ -20,6 +20,19 @@ const VERB_PRIOR: f64 = 3.0;
 /// Weight of a lemma that the treebank did not see and that has no sense in use, as that many words
 /// or senses; a power of two keeps equal shares exactly equal
 const UNUSED: f64 = 0.25;
+/// Weight of a lemma that goes after another lemma of the form whatever its counts and senses
+const BEHIND: f64 = 0.125;
+/// Forms with the lemma that goes first, though another one has more senses: `cola` is hardly ever
+/// the plural of `colon`, and the verb `stank` is Scots
+const FIRST: [(&str, &str, &str); 7] = [
+    ("alba", "NOUN", "alba"),
+    ("capita", "NOUN", "capita"),
+    ("cola", "NOUN", "cola"),
+    ("nova", "NOUN", "nova"),
+    ("plowing", "VERB", "plow"),
+    ("shit", "VERB", "shit"),
+    ("stank", "VERB", "stink"),
+];
 /// Shares of verbs of a form in the weight of all its verbs: the counts of the form are not those of
 /// a rare verb beside a frequent one, as a few mistakes of the treebank would make `found` the verb
 /// `found` rather than `find`
@@ -334,6 +347,25 @@ impl Counts {
         of(&self.lexemes) + of(&self.senses) + UNUSED
     }
 
+    /// Whether a lemma goes after another one of the same part of speech: by FIRST, or, if the form
+    /// is a lemma in use itself, as the lemma of a superlative in -most (`utter` of `utmost`) or of a
+    /// singular (`data` of `datum`)
+    fn is_behind(&self, form: &str, lemma: &str, of_pos: &[Row]) -> bool {
+        let pos = of_pos[0].pos;
+        if let Some((_, _, first)) = FIRST.iter().find(|(f, p, _)| *f == form && *p == pos) {
+            return lemma != *first && of_pos.iter().any(|row| row.lemma == *first);
+        }
+        if lemma.to_lowercase() == form
+            || self.weight(pos, form) <= UNUSED
+            || of_pos.iter().all(|row| row.lemma != form)
+        {
+            return false;
+        }
+        let singular = |row: &Row| row.feats == "Number=Sing";
+        (pos == "ADJ" && form.ends_with("most"))
+            || (pos == "NOUN" && of_pos.iter().filter(|r| r.lemma == lemma).all(singular))
+    }
+
     fn analysis(&self, form: &str, row: Row) -> f64 {
         f64::from(self.count(form, row))
     }
@@ -378,10 +410,13 @@ impl Counts {
             // The lemmas of a verb form are other verbs (`found` of `find` and `found`), those of
             // other words are mostly variants of one word
             let several = pos == "VERB" && lemmas.len() > 1;
-            let weights: f64 = lemmas.iter().map(|l| self.weight(pos, l)).sum();
-            let frequent =
-                several && (lemmas.iter()).any(|l| self.weight(pos, l) > FREQUENT * weights);
-            let counted = |lemma: &str| match frequent && self.weight(pos, lemma) < RARE * weights {
+            let weight = |lemma: &str| match self.is_behind(form, lemma, &of_pos) {
+                true => BEHIND,
+                false => self.weight(pos, lemma),
+            };
+            let weights: f64 = lemmas.iter().map(|l| weight(l)).sum();
+            let frequent = several && lemmas.iter().any(|l| weight(l) > FREQUENT * weights);
+            let counted = |lemma: &str| match frequent && weight(lemma) < RARE * weights {
                 true => 0.0,
                 false => self.lemma(form, pos, lemma),
             };
@@ -396,7 +431,7 @@ impl Counts {
                     .copied()
                     .filter(|r| r.lemma == lemma)
                     .collect();
-                let prior = prior_lemma * self.weight(pos, lemma) / weights;
+                let prior = prior_lemma * weight(lemma) / weights;
                 let p_lemma = (counted(lemma) + prior) / (seen_lemma + prior_lemma);
                 let seen_tag: f64 = of_lemma.iter().map(|&r| self.analysis(form, r)).sum();
                 let tags: f64 = of_lemma.iter().map(|&r| self.tag(r)).sum();
@@ -574,6 +609,44 @@ mod tests {
         assert_eq!(counts.rank("mrs", &rows).rows[0].lemma, "Mr");
         let error = counts.read_senses("raise\tNOUN\n").err().unwrap();
         assert!(error.to_string().contains("senses.tsv:1:"), "{error}");
+    }
+
+    #[test]
+    fn a_lemma_goes_behind_the_form_itself() {
+        let first = |senses: &str, form: &str, rows: [Row<'static>; 2]| {
+            let mut counts = Counts::default();
+            counts.read_senses(senses).unwrap();
+            counts.rank(form, &rows).rows[0].lemma
+        };
+        let (sing, plur, sup) = ("Number=Sing", "Number=Plur", "Degree=Sup");
+        let data = [row("data", "NOUN", sing), row("datum", "NOUN", sing)];
+        assert_eq!(
+            first("data\tNOUN\t2\ndatum\tNOUN\t1\n", "datum", data),
+            "datum"
+        );
+        // A lemma without a sense in use gives way
+        assert_eq!(first("data\tNOUN\t2\n", "datum", data), "data");
+        let strata = [row("strata", "NOUN", sing), row("stratum", "NOUN", plur)];
+        let senses = "strata\tNOUN\t2\nstratum\tNOUN\t8\n";
+        assert_eq!(first(senses, "strata", strata), "stratum");
+        let utmost = [row("utter", "ADJ", sup), row("utmost", "ADJ", "Degree=Pos")];
+        assert_eq!(
+            first("utter\tADJ\t2\nutmost\tADJ\t1\n", "utmost", utmost),
+            "utmost"
+        );
+        let cola = [row("colon", "NOUN", plur), row("cola", "NOUN", sing)];
+        assert_eq!(
+            first("colon\tNOUN\t5\ncola\tNOUN\t3\n", "cola", cola),
+            "cola"
+        );
+        let stank = [
+            row("stank", "VERB", "VerbForm=Inf"),
+            row("stink", "VERB", PAST),
+        ];
+        assert_eq!(
+            first("stank\tVERB\t9\nstink\tVERB\t4\n", "stank", stank),
+            "stink"
+        );
     }
 
     #[test]
