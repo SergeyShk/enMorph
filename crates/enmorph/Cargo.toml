@@ -31,7 +31,7 @@ required-features = ["cli"]
 anyseg = { version = "0.7.0", optional = true, default-features = false, features = ["en"] }
 bytemuck = "1.25.2"
 crc32fast = "1.5.6"
-enmorph-dict-en = { version = "=0.1.1-dev.1", path = "../enmorph-dict-en", optional = true }
+enmorph-dict-en = { version = "=0.1.1", path = "../enmorph-dict-en", optional = true }
 fst = "0.4.7"
 memmap2 = "0.9.12"
 once_cell = { version = "1.21.4", default-features = false, features = ["alloc"] }
