@@ -1,8 +1,8 @@
 //! Order and probabilities of the analyses of a word form by the counts of a treebank: the
 //! probability is P(part of speech | form) P(lemma | form, part of speech) P(features | form, part
-//! of speech, lemma). What the treebank did not see of a form falls back on its last letters and on
-//! the features of its part of speech; the lemmas of a verb form are also weighed by their
-//! frequency in all their forms, and a form of a lemma with another spelling takes the counts of
+//! of speech, lemma). What the treebank did not see of a form falls back on its last letters, on
+//! the features of its part of speech and on the weights of its lemmas, by their frequency in all
+//! their forms and their senses in use; a form of a lemma with another spelling takes the counts of
 //! that spelling
 
 use std::collections::{HashMap, HashSet};
@@ -13,13 +13,16 @@ use enmorph::Error;
 const SUFFIX: usize = 3;
 /// Weight of what the treebank did not see against the counts of a form, as that many words
 const PRIOR: f64 = 1.0;
-/// Weight of the frequency of a verb in all its forms against its counts in a form, as that many
-/// words: a form the treebank saw keeps the order it gives, unless the verb is rare beside a
-/// frequent one (RARE, FREQUENT)
-const LEXEME_PRIOR: f64 = 3.0;
-/// Shares of verbs of a form among all its verbs: the counts of the form are not those of a rare
-/// verb beside a frequent one, as a few mistakes of the treebank would make `found` the verb `found`
-/// rather than `find`
+/// Weight of the lemmas of a verb form against their counts in the form, as that many words: a form
+/// the treebank saw keeps the order it gives, unless the verb is rare beside a frequent one (RARE,
+/// FREQUENT)
+const VERB_PRIOR: f64 = 3.0;
+/// Weight of a lemma that the treebank did not see and that has no sense in use, as that many words
+/// or senses; a power of two keeps equal shares exactly equal
+const UNUSED: f64 = 0.25;
+/// Shares of verbs of a form in the weight of all its verbs: the counts of the form are not those of
+/// a rare verb beside a frequent one, as a few mistakes of the treebank would make `found` the verb
+/// `found` rather than `find`
 const RARE: f64 = 0.2;
 const FREQUENT: f64 = 0.6;
 /// Share of its probability that an old analysis keeps behind the analyses in use, and the least
@@ -66,14 +69,16 @@ pub struct Counts {
     lexemes: HashMap<(String, String), u32>,
     /// Form, part of speech, lemma and features
     analyses: HashMap<(String, String, String, String), u32>,
-    /// End of a form and part of speech
-    suffixes: HashMap<(String, String), u32>,
+    /// End of a form (`ending`) and part of speech: how many forms have them
+    endings: HashMap<(String, String), u32>,
     /// Part of speech and features
     tags: HashMap<(String, String), u32>,
     /// Form, part of speech, lemma in lower case and features
     folded: HashMap<(String, String, String, String), u32>,
     /// Forms the treebank saw
     seen: HashSet<String>,
+    /// Part of speech and lemma: its senses in use
+    senses: HashMap<(String, String), u32>,
 }
 
 /// Other spellings of lemmas (`colour` and `color`) and the forms of their lexemes
@@ -144,14 +149,19 @@ fn at_line(file: &str, number: usize, err: Error) -> Error {
     }
 }
 
-/// The last letters of a form
-fn suffix(form: &str) -> &str {
-    let start = form
+/// The last letters of a form, after `un-` if it starts so: `unwilling` is an adjective, though most
+/// words in `-ing` are verbs
+fn ending(form: &str) -> String {
+    let (negation, rest) = match form.strip_prefix("un") {
+        Some(rest) if rest.chars().count() >= SUFFIX => ("un-", rest),
+        _ => ("", form),
+    };
+    let start = rest
         .char_indices()
         .rev()
         .nth(SUFFIX - 1)
         .map_or(0, |(at, _)| at);
-    &form[start..]
+    format!("{negation}{}", &rest[start..])
 }
 
 impl Counts {
@@ -219,15 +229,25 @@ impl Counts {
                 .parts
                 .insert((form.to_owned(), pos.to_owned()), count);
             counts.seen.insert(form.to_owned());
-            add(
-                (counts.suffixes)
-                    .entry((suffix(form).to_owned(), pos.to_owned()))
-                    .or_default(),
-                count,
-            )
-            .map_err(line_error)?;
+            *(counts.endings)
+                .entry((ending(form), pos.to_owned()))
+                .or_default() += 1;
         }
         Ok(counts)
+    }
+
+    /// Adds the senses in use from the text of `senses.tsv`: lemma, part of speech, how many senses
+    pub fn read_senses(&mut self, text: &str) -> Result<(), Error> {
+        for (at, line) in text.lines().enumerate() {
+            let line_error = |err| at_line("senses.tsv", at, err);
+            let &[lemma, pos, count] = line.split('\t').collect::<Vec<_>>().as_slice() else {
+                return Err(line_error(Error::Build(format!("wrong line {line:?}"))));
+            };
+            let count = number(line, count).map_err(line_error)?;
+            self.senses
+                .insert((pos.to_owned(), lemma.to_owned()), count);
+        }
+        Ok(())
     }
 
     /// How many times the treebank has every part of speech with features
@@ -307,9 +327,11 @@ impl Counts {
         f64::from(self.lemmas.get(&key).copied().unwrap_or(0))
     }
 
-    fn lexeme(&self, pos: &str, lemma: &str) -> f64 {
+    /// Weight of a lemma among the lemmas of a form
+    fn weight(&self, pos: &str, lemma: &str) -> f64 {
         let key = (pos.to_owned(), lemma.to_owned());
-        f64::from(self.lexemes.get(&key).copied().unwrap_or(0)) + 1.0
+        let of = |counts: &HashMap<_, u32>| f64::from(counts.get(&key).copied().unwrap_or(0));
+        of(&self.lexemes) + of(&self.senses) + UNUSED
     }
 
     fn analysis(&self, form: &str, row: Row) -> f64 {
@@ -317,8 +339,8 @@ impl Counts {
     }
 
     fn ending(&self, form: &str, pos: &str) -> f64 {
-        let key = (suffix(form).to_owned(), pos.to_owned());
-        f64::from(self.suffixes.get(&key).copied().unwrap_or(0)) + 1.0
+        let key = (ending(form), pos.to_owned());
+        f64::from(self.endings.get(&key).copied().unwrap_or(0)) + 1.0
     }
 
     fn tag(&self, row: Row) -> f64 {
@@ -327,7 +349,7 @@ impl Counts {
     }
 
     /// Analyses of a form in their order. Equal probabilities prefer the word as its own lemma,
-    /// then the shorter lemma
+    /// then the shorter lemma, then the one with fewer capitals
     pub fn rank<'a>(&self, form: &str, rows: &[Row<'a>]) -> Ranked<'a> {
         let distinct = |pick: fn(&Row<'a>) -> &'a str, of: &[Row<'a>]| -> Vec<&'a str> {
             let mut seen = HashSet::new();
@@ -335,41 +357,47 @@ impl Counts {
         };
         let poses = distinct(|row| row.pos, rows);
         let seen_pos: f64 = poses.iter().map(|pos| self.part(form, pos)).sum();
-        let endings: f64 = poses.iter().map(|pos| self.ending(form, pos)).sum();
+        let lemmas_of = |pos: &str| -> Vec<&'a str> {
+            let of_pos: Vec<Row<'a>> = rows.iter().copied().filter(|r| r.pos == pos).collect();
+            distinct(|row| row.lemma, &of_pos)
+        };
+        let weigh = |pos: &str| {
+            let lemmas = lemmas_of(pos);
+            let weight: f64 = lemmas.iter().map(|l| self.weight(pos, l)).sum();
+            self.ending(form, pos) * weight
+        };
+        let total: f64 = poses.iter().map(|pos| weigh(pos)).sum();
         let mut scored = Vec::with_capacity(rows.len());
         // Verbs the treebank saw in other forms tell the order of an unseen form
         let mut seen_lexeme = false;
         for &pos in &poses {
             let of_pos: Vec<Row<'a>> = rows.iter().copied().filter(|r| r.pos == pos).collect();
-            let prior = PRIOR * self.ending(form, pos) / endings;
+            let prior = PRIOR * weigh(pos) / total;
             let p_pos = (self.part(form, pos) + prior) / (seen_pos + PRIOR);
-            let lemmas = distinct(|row| row.lemma, &of_pos);
-            // The lemmas of a verb form are other verbs (`found` of `find` and `found`), weighed by
-            // their frequency; those of other words are mostly variants of one word, equal
-            let verb = pos == "VERB";
-            let lexemes: f64 = lemmas.iter().map(|l| self.lexeme(pos, l)).sum();
-            let frequent = verb
-                && lemmas.len() > 1
-                && (lemmas.iter()).any(|l| self.lexeme(pos, l) > FREQUENT * lexemes);
-            let counted = |lemma: &str| match frequent && self.lexeme(pos, lemma) < RARE * lexemes {
+            let lemmas = lemmas_of(pos);
+            // The lemmas of a verb form are other verbs (`found` of `find` and `found`), those of
+            // other words are mostly variants of one word
+            let several = pos == "VERB" && lemmas.len() > 1;
+            let weights: f64 = lemmas.iter().map(|l| self.weight(pos, l)).sum();
+            let frequent =
+                several && (lemmas.iter()).any(|l| self.weight(pos, l) > FREQUENT * weights);
+            let counted = |lemma: &str| match frequent && self.weight(pos, lemma) < RARE * weights {
                 true => 0.0,
                 false => self.lemma(form, pos, lemma),
             };
             let seen_lemma: f64 = lemmas.iter().map(|l| counted(l)).sum();
-            seen_lexeme |= verb && lemmas.len() > 1 && lexemes > lemmas.len() as f64;
-            let weight = if verb { LEXEME_PRIOR } else { PRIOR };
+            seen_lexeme |= several
+                && (lemmas.iter())
+                    .any(|&l| self.lexemes.contains_key(&(pos.to_owned(), l.to_owned())));
+            let prior_lemma = if pos == "VERB" { VERB_PRIOR } else { PRIOR };
             for &lemma in &lemmas {
                 let of_lemma: Vec<Row<'a>> = of_pos
                     .iter()
                     .copied()
                     .filter(|r| r.lemma == lemma)
                     .collect();
-                let prior = if verb {
-                    weight * self.lexeme(pos, lemma) / lexemes
-                } else {
-                    weight / lemmas.len() as f64
-                };
-                let p_lemma = (counted(lemma) + prior) / (seen_lemma + weight);
+                let prior = prior_lemma * self.weight(pos, lemma) / weights;
+                let p_lemma = (counted(lemma) + prior) / (seen_lemma + prior_lemma);
                 let seen_tag: f64 = of_lemma.iter().map(|&r| self.analysis(form, r)).sum();
                 let tags: f64 = of_lemma.iter().map(|&r| self.tag(r)).sum();
                 for &row in &of_lemma {
@@ -379,10 +407,12 @@ impl Counts {
                 }
             }
         }
+        let capitals = |lemma: &str| lemma.chars().filter(|c| c.is_uppercase()).count();
         scored.sort_by(|(a, pa), (b, pb)| {
             pb.total_cmp(pa)
                 .then_with(|| (b.lemma == form).cmp(&(a.lemma == form)))
                 .then_with(|| a.lemma.len().cmp(&b.lemma.len()))
+                .then_with(|| capitals(a.lemma).cmp(&capitals(b.lemma)))
                 .then_with(|| (a.lemma, a.pos, a.feats).cmp(&(b.lemma, b.pos, b.feats)))
         });
         let (rows, values) = scored.into_iter().unzip();
@@ -517,10 +547,44 @@ mod tests {
         let ranked = counts.rank("found", &rows);
         assert_eq!(ranked.rows[0].lemma, "find");
         assert!(ranked.probabilities.is_some());
-        // The lemmas of a noun are variants of one word: the frequent one does not win
-        let counts = Counts::read("axis\tNOUN\taxis\tNumber=Sing\t40\n", "").unwrap();
-        let rows = [row("axis", "NOUN", "_"), row("axe", "NOUN", "_")];
-        assert_eq!(counts.rank("axes", &rows).rows[0].lemma, "axe");
+    }
+
+    #[test]
+    fn a_lemma_weighs_by_its_senses_in_use() {
+        let mut counts = Counts::default();
+        let rows = [
+            row("rais", "NOUN", "Number=Plur"),
+            row("raise", "NOUN", "Number=Plur"),
+        ];
+        assert_eq!(counts.rank("raises", &rows).rows[0].lemma, "rais");
+        counts
+            .read_senses("raise\tNOUN\t5\nraise\tVERB\t30\nstole\tNOUN\t1\nsteal\tVERB\t9\n")
+            .unwrap();
+        let ranked = counts.rank("raises", &rows);
+        assert_eq!(ranked.rows[0].lemma, "raise");
+        assert_eq!(ranked.probabilities, None);
+        // The senses also weigh the parts of speech
+        let rows = [
+            row("stole", "NOUN", "Number=Sing"),
+            row("steal", "VERB", PAST),
+        ];
+        assert_eq!(counts.rank("stole", &rows).rows[0].lemma, "steal");
+        // Equal lemmas of one length prefer the one with fewer capitals
+        let rows = [row("MR", "NOUN", "_"), row("Mr", "NOUN", "_")];
+        assert_eq!(counts.rank("mrs", &rows).rows[0].lemma, "Mr");
+        let error = counts.read_senses("raise\tNOUN\n").err().unwrap();
+        assert!(error.to_string().contains("senses.tsv:1:"), "{error}");
+    }
+
+    #[test]
+    fn an_ending_counts_every_form_once() {
+        let parts = "being\tVERB\t90\nbuilding\tNOUN\t2\nmeeting\tNOUN\t2\nunkind\tADJ\t1\n\
+                     unending\tADJ\t1\n";
+        let counts = Counts::read("", parts).unwrap();
+        let rows = [row("rating", "NOUN", "_"), row("rate", "VERB", "_")];
+        assert_eq!(counts.rank("rating", &rows).rows[0].pos, "NOUN");
+        let rows = [row("unwill", "VERB", "_"), row("unwilling", "ADJ", "_")];
+        assert_eq!(counts.rank("unwilling", &rows).rows[0].pos, "ADJ");
     }
 
     #[test]
@@ -613,11 +677,13 @@ mod tests {
     }
 
     #[test]
-    fn short_forms_have_a_suffix() {
-        assert_eq!(suffix("a"), "a");
-        assert_eq!(suffix("the"), "the");
-        assert_eq!(suffix("houses"), "ses");
-        assert_eq!(suffix("café"), "afé");
+    fn the_ending_of_a_form() {
+        assert_eq!(ending("a"), "a");
+        assert_eq!(ending("the"), "the");
+        assert_eq!(ending("houses"), "ses");
+        assert_eq!(ending("café"), "afé");
+        assert_eq!(ending("unwilling"), "un-ing");
+        assert_eq!(ending("unit"), "nit");
     }
 
     #[test]
