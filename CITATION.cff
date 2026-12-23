@@ -6,8 +6,8 @@ authors:
   - family-names: Shkarin
     given-names: Sergey
     email: kouki.sergey@gmail.com
-version: 0.1.0
-date-released: 2026-12-20
+version: 0.1.1
+date-released: 2026-12-23
 repository-code: "https://github.com/SergeyShk/enMorph"
 url: "https://sergeyshk.github.io/enMorph/"
 license: MIT

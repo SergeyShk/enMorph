@@ -34,7 +34,7 @@ dependencies = [
 
 [[package]]
 name = "enmorph"
-version = "0.1.1-dev.1"
+version = "0.1.1"
 dependencies = [
  "anyseg",
  "bytemuck",
@@ -47,18 +47,18 @@ dependencies = [
 
 [[package]]
 name = "enmorph-build"
-version = "0.1.1-dev.1"
+version = "0.1.1"
 dependencies = [
  "enmorph",
 ]
 
 [[package]]
 name = "enmorph-dict-en"
-version = "0.1.1-dev.1"
+version = "0.1.1"
 
 [[package]]
 name = "enmorph-py"
-version = "0.1.1-dev.1"
+version = "0.1.1"
 dependencies = [
  "enmorph",
  "pyo3",
