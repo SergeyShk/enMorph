@@ -24,19 +24,28 @@ const UNUSED: f64 = 0.25;
 const BEHIND: f64 = 0.125;
 /// Forms with the lemma that goes first, though another one has more senses: `cola` is hardly ever
 /// the plural of `colon`, and the verb `stank` is Scots
-const FIRST: [(&str, &str, &str); 14] = [
+const FIRST: [(&str, &str, &str); 23] = [
+    ("acoustics", "NOUN", "acoustics"),
     ("alba", "NOUN", "alba"),
+    ("amends", "NOUN", "amends"),
     ("capita", "NOUN", "capita"),
     ("cola", "NOUN", "cola"),
+    ("duchesses", "NOUN", "duchess"),
+    ("gallows", "NOUN", "gallows"),
+    ("gi", "NOUN", "gi"),
     ("gps", "NOUN", "GPS"),
+    ("mrs", "NOUN", "Mrs"),
     ("nappies", "NOUN", "nappy"),
     ("nova", "NOUN", "nova"),
     ("pasties", "NOUN", "pasty"),
     ("plowing", "VERB", "plow"),
     ("pms", "NOUN", "PMS"),
+    ("sap", "NOUN", "sap"),
     ("skied", "VERB", "ski"),
     ("sms", "NOUN", "SMS"),
     ("stank", "VERB", "stink"),
+    ("summons", "NOUN", "summons"),
+    ("umma", "NOUN", "umma"),
     ("vhs", "NOUN", "VHS"),
     ("whiskies", "NOUN", "whisky"),
 ];

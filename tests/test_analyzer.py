@@ -213,6 +213,8 @@ def test_pronouns(morph):
         ("utmost", "utmost", "ADJ"),
         ("skied", "ski", "VERB"),
         ("GPS", "GPS", "NOUN"),
+        ("sap", "sap", "NOUN"),
+        ("summons", "summons", "NOUN"),
     ],
 )
 def test_the_most_probable_analysis_is_first(morph, word, lemma, pos):
