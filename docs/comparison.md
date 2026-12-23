@@ -14,8 +14,8 @@ The share of words with the right lemma, %; for enMorph - the lemma of the first
 
 | System | EWT | GUM | PUD | GENTLE |
 | :----- | :-- | :-- | :-- | :----- |
-| enMorph | 98.13 | 98.09 | 98.41 | 97.15 |
-| enMorph in context | **98.72** | 98.95 | 99.02 | 98.14 |
+| enMorph | 98.14 | 98.08 | 98.41 | 97.17 |
+| enMorph in context | **98.72** | 98.94 | 99.02 | 98.14 |
 | simplemma | 97.06 | 97.50 | 97.83 | 97.01 |
 | spaCy en_core_web_sm | 96.77 | 97.11 | 97.73 | 96.64 |
 | Stanza | 98.47 | **99.32** | **99.35** | **98.38** |
@@ -32,7 +32,7 @@ The share of words with the right part of speech, features (the universal featur
 
     | System | Part of speech | Features | All together | Oracle |
     | :----- | :------------- | :------- | :----------- | :----- |
-    | enMorph | 88.45 | 88.97 | 83.28 | 98.61 |
+    | enMorph | 88.49 | 89.02 | 83.33 | 98.61 |
     | enMorph in context | 95.05 | 96.00 | 93.26 | - |
     | spaCy en_core_web_sm | 90.48 | 79.25 | 73.27 | - |
     | Stanza | **96.43** | **97.05** | **94.37** | - |
@@ -41,8 +41,8 @@ The share of words with the right part of speech, features (the universal featur
 
     | System | Part of speech | Features | All together | Oracle |
     | :----- | :------------- | :------- | :----------- | :----- |
-    | enMorph | 88.54 | 88.61 | 83.39 | 99.28 |
-    | enMorph in context | 96.04 | 95.87 | 94.12 | - |
+    | enMorph | 88.53 | 88.64 | 83.37 | 99.28 |
+    | enMorph in context | 96.04 | 95.87 | 94.11 | - |
     | spaCy en_core_web_sm | 92.83 | 79.43 | 75.21 | - |
     | Stanza | **97.63** | **97.27** | **95.92** | - |
 
@@ -50,7 +50,7 @@ The share of words with the right part of speech, features (the universal featur
 
     | System | Part of speech | Features | All together | Oracle |
     | :----- | :------------- | :------- | :----------- | :----- |
-    | enMorph | 89.90 | 90.71 | 85.62 | 99.42 |
+    | enMorph | 89.94 | 90.71 | 85.66 | 99.42 |
     | enMorph in context | 95.49 | 96.16 | 93.84 | - |
     | spaCy en_core_web_sm | 93.40 | 82.36 | 78.01 | - |
     | Stanza | **97.69** | **98.21** | **96.57** | - |
@@ -59,7 +59,7 @@ The share of words with the right part of speech, features (the universal featur
 
     | System | Part of speech | Features | All together | Oracle |
     | :----- | :------------- | :------- | :----------- | :----- |
-    | enMorph | 83.67 | 87.72 | 78.85 | 96.28 |
+    | enMorph | 83.98 | 88.01 | 79.09 | 96.28 |
     | enMorph in context | 90.39 | 93.34 | 87.97 | - |
     | spaCy en_core_web_sm | 84.87 | 77.70 | 68.85 | - |
     | Stanza | **91.08** | **93.88** | **88.64** | - |

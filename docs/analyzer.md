@@ -73,7 +73,7 @@ Exceptions:
 === "Result"
 
     ```
-    [('walk', 'VERB', 0.921), ('walk', 'NOUN', 0.079), ('Walks', 'PROPN', 0.0)]
+    [('walk', 'VERB', 0.92), ('walk', 'NOUN', 0.08), ('Walks', 'PROPN', 0.0)]
     [('Qzxw', 'PROPN', 'rule')]
     [('glorpy', 'ADJ', 'guess'), ('glorpey', 'ADJ', 'guess')]
     []

@@ -3,10 +3,10 @@
 //! part of speech, form, features, `variant` for another spelling or a rare form, `old` for an old
 //! form, `nonstandard` for a nonstandard one or `_`, the place in the table of the source or `_`),
 //! `variants.tsv` (lemma, part of speech, the lemma of its spelling in another region, in lower
-//! case), `senses.tsv` (lemma, part of speech, how many senses in use) and `meta.json`, written by `scripts/export_wiktionary.py`; the counts are `analyses.tsv`,
-//! `pos.tsv` and `sources.json`, written by `scripts/export_ud.py`; the paradigm model is a file of
-//! `scripts/train_paradigms.py` and the context model of `scripts/train_context.py`, `-` or none
-//! for a dictionary without it
+//! case), `senses.tsv` (lemma, part of speech, how many senses in use) and `meta.json`, written by
+//! `scripts/export_wiktionary.py`; the counts are `analyses.tsv`, `pos.tsv` and `sources.json`,
+//! written by `scripts/export_ud.py`; the paradigm model is a file of `scripts/train_paradigms.py`
+//! and the context model of `scripts/train_context.py`, `-` or none for a dictionary without it
 
 mod frequencies;
 

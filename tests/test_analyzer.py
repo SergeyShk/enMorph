@@ -203,11 +203,16 @@ def test_pronouns(morph):
         ("thanksgiving", "thanksgiving", "NOUN"),
         ("vided", "vide", "VERB"),
         ("criteria", "criterion", "NOUN"),
+        ("gents", "gent", "NOUN"),
+        ("dorm", "dorm", "NOUN"),
+        ("CDs", "CD", "NOUN"),
         # but not before the word itself where it is hardly their form
         ("cola", "cola", "NOUN"),
         ("datum", "datum", "NOUN"),
         ("headphone", "headphone", "NOUN"),
         ("utmost", "utmost", "ADJ"),
+        ("skied", "ski", "VERB"),
+        ("GPS", "GPS", "NOUN"),
     ],
 )
 def test_the_most_probable_analysis_is_first(morph, word, lemma, pos):
@@ -1326,6 +1331,8 @@ def test_analyze_sentence(morph):
         ("He erred twice .", 1, "err"),
         ("Mr Smith left .", 0, "Mr"),
         ("See part iii of the act .", 2, "iii"),
+        ("Clause ( e ) applies .", 2, "e"),
+        ("Vitamin E is good .", 1, "E"),
     ],
 )
 def test_lemmas_in_use_in_a_sentence(morph, sentence, at, lemma):

@@ -24,14 +24,21 @@ const UNUSED: f64 = 0.25;
 const BEHIND: f64 = 0.125;
 /// Forms with the lemma that goes first, though another one has more senses: `cola` is hardly ever
 /// the plural of `colon`, and the verb `stank` is Scots
-const FIRST: [(&str, &str, &str); 7] = [
+const FIRST: [(&str, &str, &str); 14] = [
     ("alba", "NOUN", "alba"),
     ("capita", "NOUN", "capita"),
     ("cola", "NOUN", "cola"),
+    ("gps", "NOUN", "GPS"),
+    ("nappies", "NOUN", "nappy"),
     ("nova", "NOUN", "nova"),
+    ("pasties", "NOUN", "pasty"),
     ("plowing", "VERB", "plow"),
-    ("shit", "VERB", "shit"),
+    ("pms", "NOUN", "PMS"),
+    ("skied", "VERB", "ski"),
+    ("sms", "NOUN", "SMS"),
     ("stank", "VERB", "stink"),
+    ("vhs", "NOUN", "VHS"),
+    ("whiskies", "NOUN", "whisky"),
 ];
 /// Shares of verbs of a form in the weight of all its verbs: the counts of the form are not those of
 /// a rare verb beside a frequent one, as a few mistakes of the treebank would make `found` the verb
@@ -347,18 +354,33 @@ impl Counts {
         of(&self.lexemes) + of(&self.senses) + UNUSED
     }
 
-    /// Whether a lemma goes after another one of the same part of speech: by FIRST, or, if the form
-    /// is a lemma in use itself, as the lemma of a superlative in -most (`utter` of `utmost`) or of a
-    /// singular (`data` of `datum`)
+    /// Senses that a lemma with a capital lacks to have those of the same letters in capitals: the
+    /// case of a word in a text, not the senses, tells `Mr` from `MR`
+    fn lacking(&self, pos: &str, lemma: &str) -> f64 {
+        let senses = |lemma: String| self.senses.get(&(pos.to_owned(), lemma)).copied();
+        let mut rest = lemma.chars();
+        if !rest.next().is_some_and(char::is_uppercase) || rest.any(char::is_uppercase) {
+            return 0.0;
+        }
+        let capitals = senses(lemma.to_uppercase()).unwrap_or(0);
+        f64::from(capitals.saturating_sub(senses(lemma.to_owned()).unwrap_or(0)))
+    }
+
+    /// Whether a lemma goes after another one of the same part of speech: by FIRST, as the other case
+    /// of a letter (`E` of `e`), or, if the form is a lemma in use itself, as the lemma of a
+    /// superlative in -most (`utter` of `utmost`) or of a singular (`data` of `datum`)
     fn is_behind(&self, form: &str, lemma: &str, of_pos: &[Row]) -> bool {
         let pos = of_pos[0].pos;
         if let Some((_, _, first)) = FIRST.iter().find(|(f, p, _)| *f == form && *p == pos) {
             return lemma != *first && of_pos.iter().any(|row| row.lemma == *first);
         }
-        if lemma.to_lowercase() == form
-            || self.weight(pos, form) <= UNUSED
-            || of_pos.iter().all(|row| row.lemma != form)
-        {
+        if lemma == form || of_pos.iter().all(|row| row.lemma != form) {
+            return false;
+        }
+        if form.chars().count() == 1 {
+            return true;
+        }
+        if lemma.to_lowercase() == form || self.weight(pos, form) <= UNUSED {
             return false;
         }
         let singular = |row: &Row| row.feats == "Number=Sing";
@@ -412,7 +434,7 @@ impl Counts {
             let several = pos == "VERB" && lemmas.len() > 1;
             let weight = |lemma: &str| match self.is_behind(form, lemma, &of_pos) {
                 true => BEHIND,
-                false => self.weight(pos, lemma),
+                false => self.weight(pos, lemma) + self.lacking(pos, lemma),
             };
             let weights: f64 = lemmas.iter().map(|l| weight(l)).sum();
             let frequent = several && lemmas.iter().any(|l| weight(l) > FREQUENT * weights);
@@ -604,8 +626,11 @@ mod tests {
             row("steal", "VERB", PAST),
         ];
         assert_eq!(counts.rank("stole", &rows).rows[0].lemma, "steal");
-        // Equal lemmas of one length prefer the one with fewer capitals
+        // Equal lemmas of one length prefer the one with fewer capitals, and the senses of the
+        // capitals do not tell them
         let rows = [row("MR", "NOUN", "_"), row("Mr", "NOUN", "_")];
+        assert_eq!(counts.rank("mrs", &rows).rows[0].lemma, "Mr");
+        counts.read_senses("MR\tNOUN\t15\nMr\tNOUN\t2\n").unwrap();
         assert_eq!(counts.rank("mrs", &rows).rows[0].lemma, "Mr");
         let error = counts.read_senses("raise\tNOUN\n").err().unwrap();
         assert!(error.to_string().contains("senses.tsv:1:"), "{error}");
@@ -639,6 +664,8 @@ mod tests {
             first("colon\tNOUN\t5\ncola\tNOUN\t3\n", "cola", cola),
             "cola"
         );
+        let letter = [row("E", "NOUN", sing), row("e", "NOUN", sing)];
+        assert_eq!(first("E\tNOUN\t4\ne\tNOUN\t2\n", "e", letter), "e");
         let stank = [
             row("stank", "VERB", "VerbForm=Inf"),
             row("stink", "VERB", PAST),

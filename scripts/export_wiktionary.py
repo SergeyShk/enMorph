@@ -104,8 +104,8 @@ OLD = OBSOLETE | NONSTANDARD
 KINDS = ["_", "variant", "nonstandard", "old"]
 # Tags of a form that another form with the same features usually replaces
 RARE = {"rare", "uncommon"}
-# Tags of a sense that is hardly in use; a dated one still is (`neurosis`)
-UNUSED = (OLD | RARE | {"misspelling"}) - {"dated"}
+# Tags of a sense that is hardly in use; a dated or a colloquial one still is (`neurosis`, `gent`)
+UNUSED = (OLD | RARE | {"misspelling"}) - {"colloquial", "dated"}
 # Numbers of homonyms that wiktextract leaves in a reference (`vide¹`)
 HOMONYM_NUMBERS = "¹²³⁴⁵⁶⁷⁸⁹"
 # Tags of the region of a spelling: `colour` is Commonwealth, `color` US
@@ -706,17 +706,19 @@ def senses(entries: Iterable[Entry]) -> Counter[tuple[str, str]]:
 
     Returns:
         Counter[tuple[str, str]]: Lemma and part of speech with the number of its senses, but for
-        those that name a form or a spelling of another word and those of `UNUSED`
+        those that name a form or a spelling of another word, not its abbreviation (`dorm`), and
+        those of `UNUSED`
     """
     counts: Counter[tuple[str, str]] = Counter()
     for entry in entries:
         word, pos = clean(entry["word"]), PARTS_OF_SPEECH.get(entry["pos"])
         if word is None or pos is None:
             continue
-        used = sum(
-            not (sense["form_of"] or sense["alt_of"] or UNUSED & set(sense["tags"]))
-            for sense in entry["senses"]
-        )
+        used = 0
+        for sense in entry["senses"]:
+            tags = set(sense["tags"])
+            respelled = sense["alt_of"] and "abbreviation" not in tags
+            used += not (sense["form_of"] or respelled or UNUSED & tags)
         if used:
             counts[word, pos] += used
     return counts
