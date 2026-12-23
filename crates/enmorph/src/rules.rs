@@ -740,14 +740,20 @@ fn abbreviation(token: &str) -> Option<(&'static str, Tag, f64)> {
         .map(|&(_, lemma, tag, share)| (lemma, tag, share))
 }
 
-/// Whether a token is a Roman numeral of two letters or more of `I`, `V` and `X` up to `XXXIX`:
-/// `II`, `XIV`
+/// Whether a token is a Roman numeral of two letters or more of `I`, `V` and `X` up to `XXXIX`, all
+/// capital or all small: `II`, `XIV`, `iii`
 fn roman(token: &str) -> bool {
-    let units = token.trim_start_matches('X');
-    let ones = units.strip_prefix('V').unwrap_or(units);
-    token.len() >= 2
-        && token.len() - units.len() <= 3
-        && (matches!(units, "IX" | "IV") || (ones.len() <= 3 && ones.bytes().all(|b| b == b'I')))
+    let numeral = |x: char, v: char, i: char| {
+        let units = token.trim_start_matches(x);
+        let ones = units.strip_prefix(v).unwrap_or(units);
+        token.len() >= 2
+            && token.len() - units.len() <= 3
+            && (units
+                .strip_prefix(i)
+                .is_some_and(|last| last.len() == 1 && last.starts_with([x, v]))
+                || (ones.len() <= 3 && ones.chars().all(|c| c == i)))
+    };
+    numeral('X', 'V', 'I') || numeral('x', 'v', 'i')
 }
 
 /// The lemma and the tag of a number in digits: groups of digits joined by `.`, `,`, `:`, `/` or
@@ -1135,12 +1141,12 @@ mod tests {
 
     #[test]
     fn roman_numerals() {
-        for token in ["II", "IV", "IX", "XIV", "VIII", "XXXIX"] {
+        for token in ["II", "IV", "IX", "XIV", "VIII", "XXXIX", "ii", "xiv"] {
             let numeral = one(token, "NUM", "NumForm=Roman|NumType=Card");
             assert_eq!(analyze(token, &[]), numeral, "{token}");
         }
         for token in [
-            "I", "X", "IIII", "VX", "VV", "XXXX", "XL", "MMXXVI", "CD", "xiv", "IIX",
+            "I", "X", "IIII", "VX", "VV", "XXXX", "XL", "MMXXVI", "CD", "IIX", "Iii", "xIV",
         ] {
             assert!(!roman(token), "{token}");
         }
