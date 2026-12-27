@@ -594,7 +594,7 @@ wheels = [
 
 [[package]]
 name = "enmorph"
-version = "0.2.0.dev2"
+version = "0.2.0.dev3"
 source = { editable = "." }
 
 [package.dev-dependencies]
