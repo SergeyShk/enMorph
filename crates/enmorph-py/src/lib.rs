@@ -315,8 +315,8 @@ type AnalysisState = (
 ///         spelling or the verbs of the form in other forms. In analyze_sentence, the share in
 ///         the context of the sentence
 ///     source (str): Where the analysis comes from: "dictionary", "rule" for a rule by the shape
-///         of the token, or "guess" for a guessed word that the dictionary does not have, in lower
-///         case or with a lowercase part before a hyphen
+///         of the token and for the "X" of one that nothing analyzes, or "guess" for a guessed word
+///         that the dictionary does not have, in lower case or with a lowercase part before a hyphen
 ///
 /// Example:
 ///     >>> from enmorph import Analyzer
@@ -1095,8 +1095,8 @@ impl Analyzer {
     ///     word (str): The word form
     ///
     /// Returns:
-    ///     list[Analysis]: The analyses, the most probable first; empty for a token that nothing
-    ///     analyzes
+    ///     list[Analysis]: The analyses, the most probable first; for a token that nothing
+    ///     analyzes, "X" without features with the token in lower case as the lemma
     ///
     /// Raises:
     ///     TypeError: If the word is not a string
@@ -1289,8 +1289,7 @@ impl Analyzer {
     ///     capital there says nothing of the case of the lemma ("The", "May"). The words of a
     ///     multiword token are analyzed by the token: "do" of "don't" is an auxiliary, "'s" after a
     ///     pronoun is a verb, after "let" the pronoun "us" and after a noun a possessive, and
-    ///     "that" of "that's" is a pronoun. A word that nothing analyzes gets its lower case as
-    ///     the lemma and the part of speech X; the earlier values of the columns are replaced. The
+    ///     "that" of "that's" is a pronoun. The earlier values of the columns are replaced. The
     ///     document is an anyseg.Document or an object with the same column("form"),
     ///     multiword_tokens (a token has words, a word has index), sentences (a sentence has words)
     ///     and set_columns; without sentences the document is one sentence. The analysis goes

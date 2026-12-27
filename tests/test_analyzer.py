@@ -279,7 +279,6 @@ def test_an_analysis_of_a_token_that_nothing_analyzes(morph):
     # The word is without invisible characters and has its marks joined
     analysis = morph.analyze("a\u0301b\u200b c")[0]
     assert (analysis.word, analysis.lemma, analysis.pos) == ("áb c", "áb c", "X")
-    # The analysis is added after the model, which sees the words around without it
     sentence = morph.analyze_sentence(["", "the", "qzxw", "house"])
     assert [(a.pos, a.prob) for analyses in sentence[::2] for a in analyses] == [("X", 1.0)] * 2
 

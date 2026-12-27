@@ -44,7 +44,7 @@ pub enum Source {
     /// The word form is in the dictionary
     Dictionary,
     /// A rule gives the analysis by the shape of a token: a sign, a number, an abbreviation, a
-    /// name
+    /// name; or the token is `X`, as nothing analyzes it
     Rule,
     /// A word in lower case or with a lowercase part before a hyphen that is not in the
     /// dictionary, guessed: by its last part after a hyphen or by the words of the dictionary with

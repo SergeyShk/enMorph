@@ -27,7 +27,7 @@ An analysis is an `Analysis` object returned by the `analyze`, `analyze_many` an
 | `pos` | `str` | UD part of speech: `NOUN`, `VERB`, `ADJ`, `DET`, `ADP` and so on |
 | `feats` | `dict[str, str]` | UD features: `{"Number": "Plur"}`; a new dictionary each time, changing it does not change the analysis |
 | `prob` | `float` | Share of the analysis among the analyses of the word; it sums to 1 over all of them |
-| `source` | `str` | Where the analysis comes from: `"dictionary"` - the word form is in the dictionary, `"rule"` - a rule by the shape of the token, `"guess"` - a [guessed analysis](#guess) of an unknown word |
+| `source` | `str` | Where the analysis comes from: `"dictionary"` - the word form is in the dictionary, `"rule"` - a rule by the shape of the token or the [`X`](#guess) of one that nothing analyzes, `"guess"` - a [guessed analysis](#guess) of an unknown word |
 
 ## Parts of speech and features { #ud }
 

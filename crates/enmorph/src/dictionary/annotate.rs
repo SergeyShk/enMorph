@@ -328,8 +328,7 @@ impl Dictionary {
     /// chooses in its sentence, the first of `analyze_sentence`; the earlier values of the columns
     /// are replaced. The words of a multiword token are analyzed by the token: `do` of `don't` is
     /// an auxiliary, `'s` after a pronoun is a verb (`it's`), after `let` the pronoun `us` and
-    /// after a noun a possessive (`Bush's`), and `that` of `that's` is a pronoun. A word that
-    /// nothing analyzes gets its lower case as the lemma and the part of speech X
+    /// after a noun a possessive (`Bush's`), and `that` of `that's` is a pronoun
     ///
     /// ```
     /// # #[cfg(feature = "bundled")] {
