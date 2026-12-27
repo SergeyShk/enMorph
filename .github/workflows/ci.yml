@@ -98,7 +98,7 @@ jobs:
         run: |
           uv run --no-sync python scripts/export_wiktionary.py build/wiktionary
           uv run --no-sync python scripts/export_ud.py build/ud
-          cargo run --release --locked -p enmorph-build -- build/wiktionary build/ud python/enmorph/data/en.dict data/en-paradigms.bin data/en-context.bin
+          cargo run --release --locked -p enmorph-build -- build/wiktionary build/ud python/enmorph/data/en.dict data/en-context.bin data/en-paradigms.bin
           sha256sum python/enmorph/data/en.dict
       - name: Check dictionary size
         # The dictionary goes to crates.io in the archive of the crate enmorph-dict-en, whose limit is
@@ -179,7 +179,9 @@ jobs:
       - name: Cache Rust
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Check
-        run: cargo check --workspace --all-targets --locked
+        run: |
+          cargo check --workspace --all-targets --locked
+          cargo check -p enmorph --all-features --all-targets --locked
 
   docs:
     runs-on: ubuntu-latest

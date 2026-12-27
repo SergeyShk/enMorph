@@ -333,7 +333,7 @@ def enmorph_system(data: Path) -> System:
 
     def convert(text: Text, found: object) -> list[list[list[Candidate]]]:
         analyses = iter(found)
-        # A word without analyses keeps its lowercase form as the lemma, as `lemmatize` gives it
+        # Before 0.2.0 a word that nothing analyzes had no analyses
         return [
             [
                 [(a.lemma, a.pos, dict(a.feats)) for a in next(analyses)] or [(w.lower(), "", {})]
@@ -935,9 +935,14 @@ def main() -> None:
         # Versions of Python and the packages - for the description of the measurement
         packages = ["enmorph", "simplemma", "spacy", "en-core-web-sm", "stanza", "torch"]
         packages += ["lemminflect"]
-        environment = {"python": sys.version.split()[0]}
-        environment |= {package: metadata.version(package) for package in packages}
-        (data / "environment.json").write_text(json.dumps(environment, indent=2), encoding="utf-8")
+        used = data / "environment.json"
+        environment = json.loads(used.read_text(encoding="utf-8")) if used.exists() else {}
+        environment["python"] = sys.version.split()[0]
+        for package in packages:
+            # enMorph is not in the lock file: a run of other systems has none
+            with contextlib.suppress(metadata.PackageNotFoundError):
+                environment[package] = metadata.version(package)
+        used.write_text(json.dumps(environment, indent=2), encoding="utf-8")
         saved.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     report(results)
     if args.chart:

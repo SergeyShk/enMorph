@@ -42,8 +42,8 @@ $(UD_STAMP): $(SCRIPTS_PATH)/export_ud.py $(SCRIPTS_PATH)/conventions.py | deps
 	uv run python $(SCRIPTS_PATH)/export_ud.py $(UD_PATH)
 	touch $@
 
-$(DICTIONARY): $(EXPORT_STAMP) $(UD_STAMP) $(PARADIGMS) $(CONTEXT) $(wildcard crates/enmorph/src/*.rs crates/enmorph/src/dictionary/*.rs crates/enmorph-build/src/*.rs)
-	cargo run --release --locked -p enmorph-build -- $(EXPORT_PATH) $(UD_PATH) $(DICTIONARY) $(PARADIGMS) $(CONTEXT)
+$(DICTIONARY): $(EXPORT_STAMP) $(UD_STAMP) $(CONTEXT) $(PARADIGMS) $(wildcard crates/enmorph/src/*.rs crates/enmorph/src/dictionary/*.rs crates/enmorph-build/src/*.rs)
+	cargo run --release --locked -p enmorph-build -- $(EXPORT_PATH) $(UD_PATH) $(DICTIONARY) $(CONTEXT) $(PARADIGMS)
 
 lock: uv ## Update the lock files to the latest versions of the dependencies
 	uv lock --upgrade
@@ -67,10 +67,11 @@ format: deps ## Format the code
 	git ls-files -z '*.md' | xargs -0 uv run ruff format
 	cargo fmt --all
 
-mypy: deps ## Check the types with mypy
+mypy: deps ## Check the types with mypy and the stubs of the module with stubtest
 	uv run mypy
+	uv run python -m mypy.stubtest $(PACKAGE)
 
-rust-lint: uv ## Check the Rust code with rustfmt and clippy
+rust-lint: uv ## Check the Rust code with rustfmt, clippy and rustdoc
 ifeq ($(MODE), ci)
 	cargo fmt --all --check
 else
@@ -80,6 +81,7 @@ endif
 	cargo clippy -p $(PACKAGE) --no-default-features -- -D warnings
 	cargo clippy -p $(PACKAGE) --no-default-features --features cli --all-targets -- -D warnings
 	cargo clippy -p $(PACKAGE) --all-features --all-targets -- -D warnings
+	RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features -p $(PACKAGE) -p enmorph-dict-en
 
 test: deps dictionary ## Run the tests
 	uv run pytest

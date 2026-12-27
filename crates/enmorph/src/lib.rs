@@ -4,7 +4,7 @@
 //! rules analyze signs, numbers, abbreviations, addresses and names by the shape of a token and
 //! weigh the analyses of a word by the case of their lemmas
 //!
-//! ```no_run
+//! ```
 //! # #[cfg(feature = "bundled")] {
 //! use enmorph::Dictionary;
 //!

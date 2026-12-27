@@ -49,30 +49,40 @@ Wheels are built for Linux (Alpine included), macOS and Windows and for the free
 
 ## Usage
 
-```python
-from enmorph import Analyzer
+```pycon
+>>> from enmorph import Analyzer
 
-morph = Analyzer()
-analysis = morph.analyze("Geese")[0]
-analysis.lemma, analysis.pos, analysis.feats  # ('goose', 'NOUN', {'Number': 'Plur'})
-analysis.inflect(Number="Sing")  # 'goose'
-[form.word for form in morph.analyze("happier")[0].forms()]  # ['happy', 'happier', 'happiest']
-morph.lemmatize(["The", "children", "went", "home"])  # ['the', 'child', 'go', 'home']
-morph.analyze("glorpiest")[0].lemma  # 'glorpy', a guess
-Analyzer(words={"doomspend": ("spend", "VERB")}).analyze("doomspent")[0].lemma  # 'doomspend'
-[analyses[0].pos for analyses in morph.analyze_sentence(["Please", "book", "a", "room"])]
-# ['INTJ', 'VERB', 'DET', 'NOUN']
+>>> morph = Analyzer()
+>>> analysis = morph.analyze("Geese")[0]
+>>> analysis.lemma, analysis.pos, analysis.feats
+('goose', 'NOUN', {'Number': 'Plur'})
+>>> analysis.inflect(Number="Sing")
+'goose'
+>>> [form.word for form in morph.analyze("happier")[0].forms()]
+['happy', 'happier', 'happiest']
+>>> morph.lemmatize(["The", "children", "went", "home"])
+['the', 'child', 'go', 'home']
+>>> morph.analyze("glorpiest")[0].lemma  # a guess
+'glorpy'
+>>> Analyzer(words={"doomspend": ("spend", "VERB")}).analyze("doomspent")[0].lemma
+'doomspend'
+>>> [analyses[0].pos for analyses in morph.analyze_sentence(["Please", "book", "a", "room"])]
+['INTJ', 'VERB', 'DET', 'NOUN']
 
-from anyseg import Segmenter  # pip install anyseg
+>>> from anyseg import Segmenter  # pip install anyseg
 
-morph.annotate(Segmenter("en").segment("It's Bush's dog.")).column("lemma")
-# ['it', 'be', 'Bush', "'s", 'dog', '.']
+>>> morph.annotate(Segmenter("en").segment("It's Bush's dog.")).column("lemma")
+['it', 'be', 'Bush', "'s", 'dog', '.']
 ```
 
 The `enmorph` command analyzes text from files and the standard input and writes lemmas, CoNLL-U, TSV or JSON Lines:
 
 ```bash
-echo "The children didn't see it." | enmorph  # the child do not see it .
+echo "The children didn't see it." | enmorph
+```
+
+```
+the child do not see it .
 ```
 
 The analyzer, the analyses, the forms of a lexeme and the command are described on the [Analyzer](https://sergeyshk.github.io/enMorph/analyzer/), [Word analysis](https://sergeyshk.github.io/enMorph/analysis/), [Inflection](https://sergeyshk.github.io/enMorph/inflection/) and [enmorph command](https://sergeyshk.github.io/enMorph/cli/) pages.
@@ -88,7 +98,7 @@ cd enMorph
 make deps        # create the environment, install the dependencies and build the Rust module
 make dictionary  # build the dictionary from the snapshot of Wiktionary and the counts of UD English EWT
 make test        # run the Python tests, the docstring examples (doctest) and the Rust tests
-make lint        # ruff, mypy, rustfmt and clippy
+make lint        # ruff, mypy, stubtest, rustfmt, clippy and rustdoc
 ```
 
 The full list of commands is `make help`. Before submitting changes, install the hooks that run the linters on commit and the tests on push:

@@ -28,3 +28,17 @@ pip install enmorph
 ```
 
 The development environment is described in [CONTRIBUTING.md](https://github.com/SergeyShk/enMorph/blob/master/CONTRIBUTING.md).
+
+## Rust { #rust }
+
+The analyzer core is published on crates.io as the [`enmorph`](https://crates.io/crates/enmorph) crate and the dictionary as the [`enmorph-dict-en`](https://crates.io/crates/enmorph-dict-en) crate: it is enabled by default through the feature `bundled` and loaded with `Dictionary::bundled()`. The API documentation is on [docs.rs](https://docs.rs/enmorph).
+
+``` bash
+cargo add enmorph
+```
+
+The feature `anyseg` adds `Dictionary::annotate` for documents of the segmenter [anySeg](https://sergeyshk.github.io/anySeg/), and the feature `cli` adds the [`enmorph` command](cli.md), which installs without Python:
+
+``` bash
+cargo install enmorph --features cli
+```
