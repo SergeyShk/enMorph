@@ -19,7 +19,7 @@ use pyo3::exceptions::{
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{
-    PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyIterator, PyList, PyString, PyTuple,
+    PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyIterator, PyList, PyString, PyTuple,
     PyWeakrefMethods, PyWeakrefReference,
 };
 
@@ -528,12 +528,18 @@ impl Analysis {
         ))
     }
 
-    fn __eq__(&self, other: &Bound<'_, Self>) -> bool {
+    /// The type is checked here: PyO3 would make an error of it, and the first one takes a cell (see [`once`])
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> Py<PyAny> {
+        let py = other.py();
+        let Ok(other) = other.cast::<Self>() else {
+            return py.NotImplemented();
+        };
         let other = other.get();
-        self.word == other.word
+        let equal = self.word == other.word
             && self.lemma == other.lemma
             && self.tag == other.tag
-            && self.source == other.source
+            && self.source == other.source;
+        PyBool::new(py, equal).to_owned().into_any().unbind()
     }
 
     fn __hash__(&self) -> u64 {
