@@ -16,7 +16,6 @@ use pyo3::create_exception;
 use pyo3::exceptions::{
     PyAttributeError, PyLookupError, PyOSError, PyOverflowError, PyTypeError, PyValueError,
 };
-use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{
@@ -66,7 +65,8 @@ fn lock<'a, T>(py: Python<'_>, mutex: &'a Mutex<T>) -> MutexGuard<'a, T> {
 }
 
 /// The value of a cell, made before the cell is taken: `get_or_init` takes it detached from the
-/// interpreter, and a process forked meanwhile would wait for the busy cell forever
+/// interpreter, and a process forked meanwhile would wait for the busy cell forever. PyO3 has such
+/// cells in `intern!` and in a path given to Python, so neither is used
 fn once<'a, T>(
     py: Python<'_>,
     cell: &'a PyOnceLock<T>,
@@ -823,7 +823,7 @@ fn own_words(words: Option<&Bound<'_, PyAny>>) -> PyResult<OwnWordList> {
     };
     let wrong = || PyTypeError::new_err("words must map strings to strings or pairs of strings");
     let items = words
-        .call_method0(intern!(words.py(), "items"))
+        .call_method0(PyString::intern(words.py(), "items"))
         .map_err(|_| wrong())?;
     let mut own = OwnWordList::default();
     for item in items.try_iter()? {
@@ -950,8 +950,9 @@ impl Analyzer {
 
     /// Path to the dictionary file
     #[getter]
-    fn path(&self) -> PathBuf {
-        self.path.clone()
+    fn path<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        py.import("pathlib")?
+            .call_method1("Path", (self.path.as_os_str(),))
     }
 
     /// The part of speech and the features of every UD tag of the dictionary and its rules: the
@@ -1005,8 +1006,8 @@ impl Analyzer {
         let info = PyDict::new(py);
         // The description is JSON of the builder; another one has none of these keys
         let meta = py
-            .import(intern!(py, "json"))?
-            .call_method1(intern!(py, "loads"), (self.dictionary.meta(),));
+            .import(PyString::intern(py, "json"))?
+            .call_method1(PyString::intern(py, "loads"), (self.dictionary.meta(),));
         // Only values of the types that the description promises are given
         let text = |value: &Bound<'_, PyAny>| value.is_instance_of::<PyString>();
         // The release and the treebanks with their licenses of the counts or of the context model
@@ -1327,8 +1328,8 @@ impl Analyzer {
                 "the dictionary has no context model: annotate with context=False",
             ));
         }
-        let column = document_attribute(document, intern!(py, "column"))?;
-        let set_columns = document_attribute(document, intern!(py, "set_columns"))?;
+        let column = document_attribute(document, &PyString::intern(py, "column"))?;
+        let set_columns = document_attribute(document, &PyString::intern(py, "set_columns"))?;
         let mut words = Words::new(&column.call1(("form",))?)?;
         let mut forms = Vec::new();
         while words.next_chunk()? {
@@ -1414,7 +1415,7 @@ impl Analyzer {
         let py = slf.py();
         let restore = restorer(py, &RESTORE_ANALYZER, "_analyzer")?;
         let this = slf.get();
-        let path = (this.path != default_path(py)?).then(|| this.path.clone());
+        let path = (this.path != default_path(py)?).then(|| this.path.as_os_str());
         let verified = this.verified;
         let state = match this.words.is_empty() {
             true => (path, verified).into_pyobject(py)?,
@@ -1505,9 +1506,9 @@ impl Analyzer {
             py.check_signals()?;
         }
         let columns = PyDict::new(py);
-        columns.set_item(intern!(py, "lemma"), lemmas)?;
-        columns.set_item(intern!(py, "upos"), parts)?;
-        columns.set_item(intern!(py, "feats"), feats)?;
+        columns.set_item(PyString::intern(py, "lemma"), lemmas)?;
+        columns.set_item(PyString::intern(py, "upos"), parts)?;
+        columns.set_item(PyString::intern(py, "feats"), feats)?;
         Ok(columns)
     }
 
@@ -1884,8 +1885,8 @@ fn text(word: &Bound<'_, PyAny>) -> PyResult<String> {
 /// the document is one sentence
 fn sentence_starts(document: &Bound<'_, PyAny>, count: usize) -> PyResult<Vec<usize>> {
     let py = document.py();
-    let name = intern!(py, "sentences");
-    if !document.hasattr(name)? {
+    let name = PyString::intern(py, "sentences");
+    if !document.hasattr(&name)? {
         return Ok(vec![0]);
     }
     let sentences = document.getattr(name)?;
@@ -1896,12 +1897,12 @@ fn sentence_starts(document: &Bound<'_, PyAny>, count: usize) -> PyResult<Vec<us
     };
     let mut starts = Vec::new();
     for sentence in sentences.try_iter()? {
-        let words = sentence_attribute(&sentence?, intern!(py, "words"))?;
+        let words = sentence_attribute(&sentence?, &PyString::intern(py, "words"))?;
         // A sentence without words starts nothing
         let Some(word) = words.try_iter()?.next() else {
             continue;
         };
-        let index = sentence_attribute(&word?, intern!(py, "index"))?;
+        let index = sentence_attribute(&word?, &PyString::intern(py, "index"))?;
         let index = word_index(&index).ok_or_else(unordered)??;
         if index >= count || starts.last().is_some_and(|&last| index <= last) {
             return Err(unordered());
@@ -1921,11 +1922,13 @@ fn multiword_tokens(document: &Bound<'_, PyAny>, count: usize) -> PyResult<Vec<R
         )
     };
     let (mut tokens, mut next) = (Vec::new(), 0);
-    for token in document_attribute(document, intern!(py, "multiword_tokens"))?.try_iter()? {
+    for token in
+        document_attribute(document, &PyString::intern(py, "multiword_tokens"))?.try_iter()?
+    {
         let token = token?;
         let mut range: Option<Range<usize>> = None;
-        for word in token_attribute(&token, intern!(py, "words"))?.try_iter()? {
-            let index = token_attribute(&word?, intern!(py, "index"))?;
+        for word in token_attribute(&token, &PyString::intern(py, "words"))?.try_iter()? {
+            let index = token_attribute(&word?, &PyString::intern(py, "index"))?;
             let index = word_index(&index).ok_or_else(unordered)??;
             range = match range {
                 None if index >= next => Some(index..index + 1),
