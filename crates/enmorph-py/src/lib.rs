@@ -65,6 +65,25 @@ fn lock<'a, T>(py: Python<'_>, mutex: &'a Mutex<T>) -> MutexGuard<'a, T> {
     }
 }
 
+/// The object of a cell, made once. It is made before the cell is taken: making it may let other
+/// threads run, and a process forked meanwhile would wait for the busy cell forever
+fn once<T>(
+    py: Python<'_>,
+    cell: &PyOnceLock<Py<T>>,
+    make: impl FnOnce() -> PyResult<Py<T>>,
+) -> PyResult<Py<T>> {
+    if let Some(known) = cell.get(py) {
+        return Ok(known.clone_ref(py));
+    }
+    let made = make()?;
+    let kept = cell.set(py, made.clone_ref(py));
+    // Another thread may have been first
+    Ok(match (kept, cell.get(py)) {
+        (Err(_), Some(known)) => known.clone_ref(py),
+        _ => made,
+    })
+}
+
 /// A dictionary file that analyzers share, with the tables of its tags
 struct DictionaryFile {
     dictionary: Arc<enmorph::Dictionary>,
@@ -828,9 +847,9 @@ fn own_words(words: Option<&Bound<'_, PyAny>>) -> PyResult<OwnWordList> {
 
 /// The analyzer of the dictionary of the package, shared in the process
 fn package(py: Python<'_>) -> PyResult<Py<Analyzer>> {
-    let analyzer =
-        PACKAGE.get_or_try_init(py, || Py::new(py, Analyzer::new(py, None, false, None)?))?;
-    Ok(analyzer.clone_ref(py))
+    once(py, &PACKAGE, || {
+        Py::new(py, Analyzer::new(py, None, false, None)?)
+    })
 }
 
 /// The analyzer of the file at `path` that the process shares, verified with `verify`
@@ -1505,9 +1524,10 @@ impl Analyzer {
     ) -> PyResult<Self> {
         let path = dictionary_path(py, path)?;
         let file = Analyzer::file(py, &path)?;
-        if verify {
-            py.detach(|| file.verify())
-                .map_err(|err| load_error(&path, err))?;
+        if verify && let Err(err) = py.detach(|| file.verify()) {
+            // A rejected file does not stay open: on Windows it could be neither replaced nor deleted
+            (lock(py, &LOADED).last).take_if(|last| Arc::ptr_eq(last, &file));
+            return Err(load_error(&path, err));
         }
         let mut dictionary = Arc::clone(&file.dictionary);
         if !words.is_empty() {
@@ -1567,9 +1587,7 @@ impl Analyzer {
     /// words takes in this process
     fn words_text(analyzer: &Bound<'_, Analyzer>) -> PyResult<Py<PyString>> {
         let (py, this) = (analyzer.py(), analyzer.get());
-        let text = this.words_text.get_or_try_init(py, || -> PyResult<_> {
-            // Python objects are made before the lock: the lock is taken detached from the
-            // interpreter
+        once(py, &this.words_text, || {
             let text = PyString::new(py, &this.words.text()).unbind();
             let reference = PyWeakrefReference::new(analyzer)?.unbind();
             let mut own = lock(py, &OWN);
@@ -1580,8 +1598,7 @@ impl Analyzer {
                 analyzer: reference,
             });
             Ok(text)
-        })?;
-        Ok(text.clone_ref(py))
+        })
     }
 
     /// The handle of the analyzer for the analyses of this thread: one per analyzer and thread
@@ -1624,7 +1641,7 @@ impl Analyzer {
     /// without its path, so another environment takes its own
     fn saved_for_analyses(analyzer: &Bound<'_, Analyzer>) -> PyResult<Py<SavedAnalyzer>> {
         let (py, this) = (analyzer.py(), analyzer.get());
-        let saved = this.saved_for_analyses.get_or_try_init(py, || {
+        once(py, &this.saved_for_analyses, || {
             let path = (this.path != default_path(py)?).then(|| this.path.clone().into_os_string());
             let words = match this.words.is_empty() {
                 true => None,
@@ -1638,8 +1655,7 @@ impl Analyzer {
                     words,
                 },
             )
-        })?;
-        Ok(saved.clone_ref(py))
+        })
     }
 
     /// Analyses for Python; `handle` is the handle of this analyzer
