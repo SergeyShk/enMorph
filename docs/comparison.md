@@ -10,7 +10,7 @@ EWT is the home set of enMorph, which takes its conventions and the frequencies 
 
 ### Lemma { #lemma }
 
-The share of words with the right lemma, %; for enMorph - the lemma of the first analysis, for a word without analyses - the word in lower case, as [`lemmatize`](analyzer.md#lemmatize) gives it, and in context - the lemma of the analysis that [`annotate`](analyzer.md#annotate) chooses:
+The share of words with the right lemma, %; for enMorph - the lemma of the first analysis, as [`lemmatize`](analyzer.md#lemmatize) gives it, and in context - the lemma of the analysis that [`annotate`](analyzer.md#annotate) chooses:
 
 | System | EWT | GUM | PUD | GENTLE |
 | :----- | :-- | :-- | :-- | :----- |

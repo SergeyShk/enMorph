@@ -331,14 +331,35 @@ impl Dictionary {
     /// (`Qzxw`, `wikiHow`); they weigh the analyses of a word by the case of their lemmas (`apple`
     /// is the fruit first, `May` the month) and add a name to a word with a capital. A word in
     /// lower case or with a lowercase part before a hyphen that none of them fits is guessed: by
-    /// its last part after a hyphen or by the dictionary words with its ending; a token that is
-    /// none of these has no analyses (`qzxw`)
+    /// its last part after a hyphen or by the dictionary words with its ending; a token that
+    /// nothing analyzes (`qzxw`, an empty string) is `X` without features, its lemma the token in
+    /// lower case: the list is never empty
     pub fn analyze(&self, word: &str) -> Vec<Analysis> {
-        self.analyze_at(word, false)
+        let mut analyses = self.analyze_at(word, false);
+        self.fill(word, &mut analyses);
+        analyses
     }
 
-    /// `analyze` of a word that starts a sentence or not: at the start a capital says nothing of
-    /// the case of the lemma
+    /// Gives a token that nothing analyzes its only analysis; a token of invisible characters
+    /// keeps them
+    fn fill(&self, token: &str, analyses: &mut Vec<Analysis>) {
+        if !analyses.is_empty() {
+            return;
+        }
+        let normal = normalized(token);
+        let word = if normal.is_empty() { token } else { &normal };
+        analyses.push(Analysis {
+            word: word.to_owned(),
+            lemma: word.to_lowercase(),
+            ud: self.rules.other(),
+            prob: 1.0,
+            source: Source::Rule,
+            entry: None,
+        });
+    }
+
+    /// `analyze` of a word that starts a sentence or not, without the `X` of `fill`: at the start
+    /// a capital says nothing of the case of the lemma
     pub(crate) fn analyze_at(&self, word: &str, start: bool) -> Vec<Analysis> {
         let word = normalized(word);
         let analyses = self
@@ -1273,8 +1294,8 @@ mod tests {
         assert_eq!(tag.feats_string(), PRESENT);
         assert_eq!(tag.feat("Person"), Some("3"));
         assert_eq!(lemmas(&dictionary, "mice"), ["mouse"]);
-        assert!(dictionary.analyze("qzx").is_empty());
-        assert!(dictionary.analyze("").is_empty());
+        assert!(dictionary.analyze_at("qzx", false).is_empty());
+        assert!(dictionary.analyze_at("", false).is_empty());
         assert!(!dictionary.is_known("dog") && dictionary.is_known("mice"));
         assert!(!dictionary.is_empty());
         assert_eq!(dictionary.meta(), "{}");
@@ -1344,7 +1365,7 @@ mod tests {
         let dictionary = dictionary();
         assert_eq!(lemmas(&dictionary, "went"), ["go"]);
         // The lemma has no row of its own: it is no word form of the dictionary
-        assert!(dictionary.analyze("go").is_empty());
+        assert!(dictionary.analyze_at("go", false).is_empty());
     }
 
     #[test]
@@ -1390,9 +1411,9 @@ mod tests {
         assert_eq!(lemmas(&dictionary, "café"), ["café"]);
         assert_eq!(lemmas(&dictionary, "naïve"), ["naïve"]);
         // A word without its diacritics is another word
-        assert!(dictionary.analyze("cafe").is_empty());
+        assert!(dictionary.analyze_at("cafe", false).is_empty());
         assert!(!dictionary.is_known("naive"));
-        assert!(dictionary.analyze("cafè").is_empty());
+        assert!(dictionary.analyze_at("cafè", false).is_empty());
     }
 
     #[test]
@@ -1408,13 +1429,13 @@ mod tests {
         assert_eq!(lemmas(&dictionary, "mi\u{AD}ce"), ["mouse"]);
         assert_eq!(lemmas(&dictionary, "\u{FEFF}mice\u{200B}"), ["mouse"]);
         assert!(dictionary.is_known("mi\u{AD}ce"));
-        assert!(dictionary.analyze("\u{AD}").is_empty());
+        assert!(dictionary.analyze_at("\u{AD}", false).is_empty());
         // A hyphen of Unicode and a ligature of a PDF
         assert_eq!(lemmas(&dictionary, "x\u{2010}ray"), ["x-ray"]);
         assert_eq!(lemmas(&dictionary, "\u{FB01}ne"), ["fine"]);
         assert_eq!(normalized("a\u{FB03}x\u{FB06}"), "affixst");
         // A mark on a letter that does not take it
-        assert!(dictionary.analyze("mic\u{301}e").is_empty());
+        assert!(dictionary.analyze_at("mic\u{301}e", false).is_empty());
         assert_eq!(normalized("house"), Cow::Borrowed("house"));
         assert_eq!(normalized("café"), Cow::Borrowed("café"));
         // A lone mark has nothing to join
@@ -1501,7 +1522,7 @@ mod tests {
         );
         // Nothing fits a lowercase non-word
         for token in ["qzx", "", "a b", "\u{AD}", "Q\u{FFFD}"] {
-            assert!(dictionary.analyze(token).is_empty(), "{token:?}");
+            assert_eq!(tagged(token), row(token, &token.to_lowercase(), "X", ""));
         }
         // A dictionary without the tags of the rules gets them on loading
         let empty = Dictionary::from_bytes(&Builder::new().build().unwrap()).unwrap();
@@ -1701,7 +1722,7 @@ mod tests {
         let dictionary = Dictionary::from_bytes(&bytes).unwrap();
         assert!(dictionary.is_empty());
         assert_eq!(dictionary.len(), 0);
-        assert!(dictionary.analyze("house").is_empty());
+        assert!(dictionary.analyze_at("house", false).is_empty());
         assert!(!dictionary.is_known("house"));
         assert!(dictionary.verify().is_ok());
     }
