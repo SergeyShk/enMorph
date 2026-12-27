@@ -8,6 +8,7 @@ import pickle
 import shutil
 import subprocess
 import sys
+import sysconfig
 import threading
 import time
 import zlib
@@ -796,21 +797,64 @@ def test_a_replaced_file_is_loaded_anew(morph, tmp_path):
     assert old.lemmatize(["geese"]) == ["goose"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows writes no open file")
+def test_a_file_written_again_is_loaded_anew(morph, tmp_path):
+    # The last dictionary stays loaded without analyzers, but the file is not that one any more
+    path = Path(shutil.copy(morph.path, tmp_path))
+    assert Analyzer(path).is_known("geese")
+    path.write_bytes(bytes(path.stat().st_size))
+    os.utime(path, (0, 0))
+    with pytest.raises(ValueError, match="signature"):
+        Analyzer(path)
+
+
 def test_a_copy_of_an_analyzer_is_the_analyzer(morph):
     assert copy.copy(morph) is morph
     assert copy.deepcopy([morph])[0] is morph
 
 
-def child_exit_code(pid):
-    """The exit code of a forked process, None if it hangs"""
+def rounds(least):
+    """Numbers of the rounds of a test with forks: `least` of them or, without the GIL, two seconds,
+    as only a few forks of a hundred then meet a busy lock"""
+    free_threaded = bool(sysconfig.get_config_var("Py_GIL_DISABLED"))
+    end = time.monotonic() + (2 if free_threaded else 0)
+    for number in itertools.count():
+        if number >= least and time.monotonic() > end:
+            break
+        yield number
+
+
+@pytest.fixture
+def short_turns():
+    """Threads take turns often, so a fork falls on any place where a thread lets others run"""
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-4)
+    yield
+    sys.setswitchinterval(interval)
+
+
+def fork(check):
+    """The process of a fork that exits with 0 if `check` returns a true value"""
+    if (pid := os.fork()) == 0:
+        try:
+            os._exit(0 if check() else 1)
+        finally:
+            os._exit(2)
+    return pid
+
+
+def exit_codes(pids):
+    """The exit codes of forked processes, None for a process that hangs"""
     deadline = time.monotonic() + 30
-    while (status := os.waitpid(pid, os.WNOHANG))[0] == 0:
-        if time.monotonic() > deadline:
+    codes = []
+    for pid in pids:
+        while (status := os.waitpid(pid, os.WNOHANG))[0] == 0 and time.monotonic() < deadline:
+            time.sleep(0.001)
+        if status[0] == 0:
             os.kill(pid, 9)
             os.waitpid(pid, 0)
-            return None
-        time.sleep(0.001)
-    return os.waitstatus_to_exitcode(status[1])
+        codes.append(os.waitstatus_to_exitcode(status[1]) if status[0] else None)
+    return codes
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork")
@@ -835,21 +879,20 @@ def test_fork_while_building_the_models(morph, tmp_path):
             analyzer.analyze_sentence(["They", "fish"])
             analyzer.analyze("blorfed")
 
+    def check():
+        analyzer = shared[0]
+        return (
+            len(analyzer.analyze_sentence(["They", "fish"])) == 2
+            and analyzer.analyze("blorfed")[0].source == "guess"
+        )
+
     thread = threading.Thread(target=build)
     thread.start()
     ready.wait()
     try:
         for _ in range(20):
             time.sleep(0.013)
-            pid = os.fork()
-            if pid == 0:
-                analyzer = shared[0]
-                ok = (
-                    len(analyzer.analyze_sentence(["They", "fish"])) == 2
-                    and analyzer.analyze("blorfed")[0].source == "guess"
-                )
-                os._exit(0 if ok else 1)
-            assert child_exit_code(pid) == 0
+            assert exit_codes([fork(check)]) == [0]
     finally:
         stop.set()
         thread.join()
@@ -877,15 +920,41 @@ def test_fork_while_threads_take_an_analyzer(morph, tmp_path, words, pickled):
     for thread in threads:
         thread.start()
     try:
-        for _ in range(10):
-            pid = os.fork()
-            if pid == 0:
-                os._exit(0 if take().path == analyzer.path else 1)
-            assert child_exit_code(pid) == 0
+        for _ in rounds(10):
+            assert exit_codes([fork(lambda: take().path == analyzer.path)]) == [0]
     finally:
         stop.set()
         for thread in threads:
             thread.join()
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork")
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.parametrize("words", [None, {"glog": ("blog", "VERB")}])
+@pytest.mark.usefixtures("short_turns")
+def test_fork_while_a_thread_pickles_for_the_first_time(morph, tmp_path, words):
+    # What pickle keeps in an analyzer and in its dictionary is made once
+    path = shutil.copy(morph.path, tmp_path)
+    shared = []
+
+    def save(analyzer):
+        return pickle.dumps(analyzer.analyze("geese")[0]) + pickle.dumps(analyzer)
+
+    def work():
+        analyzer = Analyzer(path, words=words)
+        shared[:] = [analyzer]
+        return save(analyzer)
+
+    for number in rounds(20):
+        # A file of another time is another dictionary
+        os.utime(path, (number, number))
+        shared.clear()
+        thread = threading.Thread(target=work)
+        thread.start()
+        children = []
+        while thread.is_alive():
+            children.append(fork(lambda: all(map(save, shared)) and work()))
+        assert set(exit_codes(children)) <= {0}
 
 
 FORK_WHILE_UNPICKLING = """
