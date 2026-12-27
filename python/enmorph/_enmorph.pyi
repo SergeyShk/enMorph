@@ -133,3 +133,6 @@ class Analyzer:
 
     def is_known(self, word: str) -> bool:
         """Whether the dictionary has the word form"""
+
+    def __copy__(self) -> Analyzer: ...
+    def __deepcopy__(self, _memo: object) -> Analyzer: ...
