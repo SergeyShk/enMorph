@@ -5,8 +5,10 @@ import gc
 import itertools
 import os
 import pickle
+import shutil
 import subprocess
 import sys
+import sysconfig
 import threading
 import time
 import zlib
@@ -561,7 +563,7 @@ def test_analyzer_pickle(morph, tmp_path):
     path.write_bytes(morph.path.read_bytes())
     explicit = pickle.loads(pickle.dumps(Analyzer(path)))
     assert explicit.path == path
-    assert Analyzer(path).__reduce__()[1] == (path, False)
+    assert Analyzer(path).__reduce__()[1] == (str(path), False)
     # The dictionary of the package is kept without its path: another environment takes its own
     assert Analyzer().__reduce__()[1] == (None, False)
     assert pickle.loads(pickle.dumps(Analyzer(verify=True))).path == morph.path
@@ -700,8 +702,9 @@ def crafted(data: bytes, at: int, flip: int) -> bytes:
 
 def test_verify_without_messages(morph, tmp_path, capfd):
     # verify rejects a damaged automaton with ValueError, without the message of a panic
-    data, path = morph.path.read_bytes(), tmp_path / "crafted.dict"
+    data = morph.path.read_bytes()
     for at, flip in itertools.product(range(22, 30), (0x08, 0x10)):
+        path = tmp_path / f"crafted-{at}-{flip}.dict"
         path.write_bytes(crafted(data, at, flip))
         with contextlib.suppress(ValueError):
             Analyzer(path, verify=True)
@@ -711,8 +714,9 @@ def test_verify_without_messages(morph, tmp_path, capfd):
 def test_verify(morph, tmp_path):
     assert Analyzer(verify=True).analyze("geese")[0].lemma == "goose"
     # A crafted automaton with a right checksum loads; verify rejects it
-    data, path = morph.path.read_bytes(), tmp_path / "crafted.dict"
+    data = morph.path.read_bytes()
     for at, flip in itertools.product(range(22, 80), (0x08, 0x10, 0x40)):
+        path = tmp_path / f"crafted-{at}-{flip}.dict"
         path.write_bytes(crafted(data, at, flip))
         try:
             Analyzer(path)
@@ -726,6 +730,9 @@ def test_verify(morph, tmp_path):
         pytest.fail("no crafted dictionary that loads and fails verify")
     with pytest.raises(ValueError, match="the automaton of word forms is damaged"):
         Analyzer(path, verify=True)
+    # The rejected file is closed: Windows deletes no open file
+    damaged = path.read_bytes()
+    path.unlink()
     with pytest.raises(TypeError):
         Analyzer(morph.path, True)
     # Pickle keeps the check: a file replaced by a crafted one is rejected
@@ -733,7 +740,9 @@ def test_verify(morph, tmp_path):
     good.write_bytes(data)
     verified = pickle.dumps(Analyzer(good, verify=True))
     unverified = pickle.dumps(Analyzer(good))
-    good.write_bytes(path.read_bytes())
+    # The last dictionary keeps its file open, and Windows writes and deletes no open file
+    Analyzer()
+    good.write_bytes(damaged)
     with pytest.raises(ValueError, match="the automaton of word forms is damaged"):
         pickle.loads(verified)
     assert pickle.loads(unverified).path == good
@@ -753,6 +762,254 @@ def test_threads(morph):
         thread.join()
     assert len(results) == 8
     assert all(result == expected for result in results)
+
+
+def test_analyzers_share_the_dictionary_of_a_file(morph, tmp_path):
+    path = Path(shutil.copy(morph.path, tmp_path))
+    analyzer = Analyzer(path)
+    # The file no longer opens: the analyzers have the dictionary that the process has loaded
+    path.chmod(0)
+    assert Analyzer(path).lemmatize(["geese"]) == ["goose"]
+    assert Analyzer(tmp_path / ".." / tmp_path.name / path.name, verify=True).is_known("geese")
+    own = Analyzer(path, words={"glog": ("blog", "VERB")})
+    assert own.lemmatize(["glogged"]) == ["glog"]
+    # The last dictionary stays without analyzers until another is taken
+    del analyzer, own
+    assert Analyzer(path).is_known("geese")
+    Analyzer()
+    if sys.platform != "win32" and os.geteuid():
+        with pytest.raises(PermissionError):
+            Analyzer(path)
+    path.chmod(0o600)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows replaces no open file")
+def test_a_replaced_file_is_loaded_anew(morph, tmp_path):
+    path = Path(shutil.copy(morph.path, tmp_path))
+    old = Analyzer(path)
+    stat = path.stat()
+    new = tmp_path / "new.dict"
+    new.write_bytes(bytes(stat.st_size))
+    os.utime(new, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    new.replace(path)
+    with pytest.raises(ValueError, match="signature"):
+        Analyzer(path)
+    assert old.lemmatize(["geese"]) == ["goose"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows writes no open file")
+def test_a_file_written_again_is_loaded_anew(morph, tmp_path):
+    # The last dictionary stays loaded without analyzers, but the file is not that one any more
+    path = Path(shutil.copy(morph.path, tmp_path))
+    assert Analyzer(path).is_known("geese")
+    path.write_bytes(bytes(path.stat().st_size))
+    os.utime(path, (0, 0))
+    with pytest.raises(ValueError, match="signature"):
+        Analyzer(path)
+
+
+def test_a_copy_of_an_analyzer_is_the_analyzer(morph):
+    assert copy.copy(morph) is morph
+    assert copy.deepcopy([morph])[0] is morph
+
+
+def rounds(least):
+    """Numbers of the rounds of a test with forks: `least` of them or, without the GIL, two seconds,
+    as only a few forks of a hundred then meet a busy lock"""
+    free_threaded = bool(sysconfig.get_config_var("Py_GIL_DISABLED"))
+    end = time.monotonic() + (2 if free_threaded else 0)
+    for number in itertools.count():
+        if number >= least and time.monotonic() > end:
+            break
+        yield number
+
+
+@pytest.fixture
+def short_turns():
+    """Threads take turns often, so a fork falls on any place where a thread lets others run"""
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-4)
+    yield
+    sys.setswitchinterval(interval)
+
+
+def fork(check):
+    """The process of a fork that exits with 0 if `check` returns a true value"""
+    if (pid := os.fork()) == 0:
+        try:
+            os._exit(0 if check() else 1)
+        finally:
+            os._exit(2)
+    return pid
+
+
+def exit_codes(pids):
+    """The exit codes of forked processes, None for a process that hangs"""
+    deadline = time.monotonic() + 30
+    codes = []
+    for pid in pids:
+        while (status := os.waitpid(pid, os.WNOHANG))[0] == 0 and time.monotonic() < deadline:
+            time.sleep(0.001)
+        if status[0] == 0:
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
+        codes.append(os.waitstatus_to_exitcode(status[1]) if status[0] else None)
+    return codes
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork")
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_fork_while_building_the_models(morph, tmp_path):
+    # A process forked while another thread builds the models of an analyzer builds them itself
+    # with that analyzer: a busy cell would leave it waiting for a thread it has not
+    path = shutil.copy(morph.path, tmp_path)
+    stop = threading.Event()
+    ready = threading.Event()
+    shared = []
+
+    def build():
+        for number in itertools.count():
+            if stop.is_set():
+                break
+            # A file of another time is another file: its models are built anew
+            os.utime(path, (number, number))
+            analyzer = Analyzer(path)
+            shared[:] = [analyzer]
+            ready.set()
+            analyzer.analyze_sentence(["They", "fish"])
+            analyzer.analyze("blorfed")
+
+    def check():
+        analyzer = shared[0]
+        return (
+            len(analyzer.analyze_sentence(["They", "fish"])) == 2
+            and analyzer.analyze("blorfed")[0].source == "guess"
+        )
+
+    thread = threading.Thread(target=build)
+    thread.start()
+    ready.wait()
+    try:
+        for _ in range(20):
+            time.sleep(0.013)
+            assert exit_codes([fork(check)]) == [0]
+    finally:
+        stop.set()
+        thread.join()
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork")
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.parametrize("words", [None, {"glog": ("blog", "VERB")}])
+@pytest.mark.parametrize("pickled", [False, True])
+def test_fork_while_threads_take_an_analyzer(morph, tmp_path, words, pickled):
+    # A process forked while other threads take an analyzer does not wait for their locks
+    path = shutil.copy(morph.path, tmp_path)
+    analyzer = Analyzer(path, words=words)
+    data = pickle.dumps(analyzer)
+    stop = threading.Event()
+
+    def take():
+        return pickle.loads(data) if pickled else Analyzer(path, words=words)
+
+    def work():
+        while not stop.is_set():
+            take()
+
+    threads = [threading.Thread(target=work) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    try:
+        for _ in rounds(10):
+            assert exit_codes([fork(lambda: take().path == analyzer.path)]) == [0]
+    finally:
+        stop.set()
+        for thread in threads:
+            thread.join()
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork")
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.parametrize("words", [None, {"glog": ("blog", "VERB")}])
+@pytest.mark.usefixtures("short_turns")
+def test_fork_while_a_thread_pickles_for_the_first_time(morph, tmp_path, words):
+    # What pickle keeps in an analyzer and in its dictionary is made once
+    path = shutil.copy(morph.path, tmp_path)
+    shared = []
+
+    def save(analyzer):
+        return pickle.dumps(analyzer.analyze("geese")[0]) + pickle.dumps(analyzer)
+
+    def work():
+        analyzer = Analyzer(path, words=words)
+        shared[:] = [analyzer]
+        return save(analyzer)
+
+    for number in rounds(20):
+        # A file of another time is another dictionary
+        os.utime(path, (number, number))
+        shared.clear()
+        thread = threading.Thread(target=work)
+        thread.start()
+        children = []
+        while thread.is_alive():
+            children.append(fork(lambda: all(map(save, shared)) and work()))
+        assert set(exit_codes(children)) <= {0}
+
+
+FORK_AT_FIRST_USE = """
+import os, pathlib, pickle, sys, threading, time  # pathlib: a first import itself locks
+import anyseg, enmorph
+
+data = sys.stdin.buffer.read()
+path = os.path.join(os.path.dirname(enmorph.__file__), "data", "en.dict")
+# Unpickling makes the first analyzer of the process
+analyzer = None if sys.argv[1] == "unpickle" else enmorph.Analyzer(path)
+documents = [anyseg.Segmenter("en").segment("The cat sleeps.") for _ in range(51)]
+
+def unpickle():
+    assert pickle.loads(data).lemma == "goose"
+
+def annotate():
+    analyzer.annotate(documents.pop())
+
+def save():
+    assert str(pickle.loads(pickle.dumps(analyzer)).path) == path
+
+work = globals()[sys.argv[1]]
+sys.setswitchinterval(1e-6)
+thread = threading.Thread(target=work)
+thread.start()
+children = []
+while thread.is_alive() and len(children) < 50:
+    pid = os.fork()
+    if pid == 0:
+        work()
+        os._exit(0)
+    children.append(pid)
+failed = 0
+deadline = time.monotonic() + 10
+while children and time.monotonic() < deadline:
+    for child in children[:]:
+        pid, status = os.waitpid(child, os.WNOHANG)
+        if pid:
+            children.remove(child)
+            failed += status != 0
+    time.sleep(0.001)
+for pid in children:
+    os.kill(pid, 9)
+sys.exit(f"{len(children)} hang, {failed} fail" if children or failed else 0)
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork")
+@pytest.mark.parametrize("work", ["unpickle", "annotate", "save"])
+def test_fork_while_a_thread_works_for_the_first_time(morph, work):
+    # What is made once in a process is made in a new process each time
+    data = pickle.dumps(morph.analyze("geese")[0])
+    command = [sys.executable, "-W", "ignore", "-c", FORK_AT_FIRST_USE, work]
+    for _ in range(5):
+        subprocess.run(command, input=data, check=True)
 
 
 def test_dictionary_covers_common_words(morph):
@@ -1090,6 +1347,7 @@ def test_pickle_takes_the_analyzer_of_a_file(morph, tmp_path):
     gone.write_bytes(morph.path.read_bytes())
     data = pickle.dumps(Analyzer(gone).analyze_many(["geese"]))
     gc.collect()
+    Analyzer()
     gone.unlink()
     restored = pickle.loads(data)[0][0]
     assert restored.__reduce__()[1][6].__reduce__()[1] == (None, False)
@@ -1099,6 +1357,7 @@ def test_pickle_takes_the_analyzer_of_a_file(morph, tmp_path):
     damaged.write_bytes(morph.path.read_bytes())
     data = pickle.dumps(Analyzer(damaged).analyze_many(["geese"]))
     gc.collect()
+    Analyzer()
     damaged.write_bytes(b"not a dictionary, long enough to have a header")
     assert pickle.loads(data)[0][0].inflect(Number="Sing") == "goose"
 
@@ -1268,6 +1527,7 @@ def test_pickle_keeps_own_words_of_a_file(morph, tmp_path):
     # The words of a file that is gone come with the dictionary of the package
     del own
     gc.collect()
+    Analyzer()
     path.unlink()
     restored = pickle.loads(data)[0][0]
     assert restored.__reduce__()[1][6].__reduce__()[1][:2] == (None, False)

@@ -4,7 +4,7 @@
 Analyzer(path=None, *, verify=False, words=None)
 ```
 
-Morphological analyzer: for a word form it finds all [analyses](analysis.md) in a dictionary built from Wiktionary - the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features - and orders them by probability; an analysis gives the forms of its lexeme ([Inflection](inflection.md)). Punctuation, numbers, abbreviations, addresses and names that the dictionary does not have are analyzed by rules, and an unknown word in lower case or with a lowercase part before a hyphen is [guessed](analysis.md#guess). The dictionary is loaded when the analyzer is created.
+Morphological analyzer: for a word form it finds all [analyses](analysis.md) in a dictionary built from Wiktionary - the lemma, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features - and orders them by probability; an analysis gives the forms of its lexeme ([Inflection](inflection.md)). Punctuation, numbers, abbreviations, addresses and names that the dictionary does not have are analyzed by rules, and an unknown word in lower case or with a lowercase part before a hyphen is [guessed](analysis.md#guess).
 
 Exceptions:
 
@@ -36,7 +36,7 @@ Exceptions:
 | `verify` | `bool` | `False` | Check the whole dictionary, for a file of an untrusted source; takes tens of milliseconds |
 | `words` | `Mapping[str, str \| tuple[str, str]]` | `None` | [Own words](#words) and their samples |
 
-The object keeps the absolute dictionary path in `path` of type `Path`, read-only. The dictionary file is mapped into memory, so processes with the same file share its memory. While an analyzer exists, the file must not be overwritten in place, but it can be replaced with a new file; on Windows an open file can be neither replaced nor deleted. A dictionary is trusted data, like code: loading rejects a damaged file but not every deliberately crafted one, which may make the analysis fail. A dictionary of an untrusted source is loaded with `verify=True`: a deliberately crafted file is then rejected with `ValueError`, and pickle keeps the check.
+The object keeps the absolute dictionary path in `path` of type `Path`, read-only. The dictionary file is mapped into memory, so processes with the same file share its memory, and in one process the analyzers of a file share its dictionary: only the first loads it. The last dictionary stays open without analyzers until an analyzer of another file is created. An open file must not be overwritten in place, but it can be replaced with a new file, which the next analyzer loads; on Windows it can be neither replaced nor deleted. A dictionary is trusted data, like code: loading rejects a damaged file but not every deliberately crafted one, which may make the analysis fail. A dictionary of an untrusted source is loaded with `verify=True`: a deliberately crafted file is then rejected with `ValueError`, and pickle keeps the check.
 
 ## Methods
 

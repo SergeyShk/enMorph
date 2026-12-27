@@ -1,0 +1,3 @@
+disallowed-macros = [
+    { path = "pyo3::intern", reason = "a process forked while its cell is taken waits for it forever" },
+]
