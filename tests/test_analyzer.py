@@ -729,6 +729,9 @@ def test_verify(morph, tmp_path):
         pytest.fail("no crafted dictionary that loads and fails verify")
     with pytest.raises(ValueError, match="the automaton of word forms is damaged"):
         Analyzer(path, verify=True)
+    # The rejected file is closed: Windows deletes no open file
+    damaged = path.read_bytes()
+    path.unlink()
     with pytest.raises(TypeError):
         Analyzer(morph.path, True)
     # Pickle keeps the check: a file replaced by a crafted one is rejected
@@ -738,7 +741,7 @@ def test_verify(morph, tmp_path):
     unverified = pickle.dumps(Analyzer(good))
     # The last dictionary keeps its file open, and Windows writes and deletes no open file
     Analyzer()
-    good.write_bytes(path.read_bytes())
+    good.write_bytes(damaged)
     with pytest.raises(ValueError, match="the automaton of word forms is damaged"):
         pickle.loads(verified)
     assert pickle.loads(unverified).path == good
@@ -883,6 +886,38 @@ def test_fork_while_threads_take_an_analyzer(morph, tmp_path, words, pickled):
         stop.set()
         for thread in threads:
             thread.join()
+
+
+FORK_WHILE_UNPICKLING = """
+import os, pickle, sys, threading, time
+import enmorph
+
+data = sys.stdin.buffer.read()
+thread = threading.Thread(target=pickle.loads, args=(data,))
+thread.start()
+children = []
+while thread.is_alive() and len(children) < 50:
+    pid = os.fork()
+    if pid == 0:
+        os._exit(0 if pickle.loads(data).lemma == "goose" else 1)
+    children.append(pid)
+deadline = time.monotonic() + 10
+while children and time.monotonic() < deadline:
+    children = [pid for pid in children if os.waitpid(pid, os.WNOHANG)[0] == 0]
+    time.sleep(0.001)
+for pid in children:
+    os.kill(pid, 9)
+sys.exit(f"{len(children)} hang" if children else 0)
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork")
+def test_fork_while_a_thread_unpickles_the_first_analysis(morph):
+    # The analyzer of unpickled analyses is made once in a process, so each time is a new process
+    data = pickle.dumps(morph.analyze("geese")[0])
+    command = [sys.executable, "-W", "ignore", "-c", FORK_WHILE_UNPICKLING]
+    for _ in range(3):
+        subprocess.run(command, input=data, check=True)
 
 
 def test_dictionary_covers_common_words(morph):
