@@ -65,8 +65,9 @@ document = Document()
 assert morph.annotate(document) is document
 assert document.columns["lemma"] == ["it", "be", "Bush", "'s", "dog"], document.columns
 assert Analyzer(verify=True).analyze("geese") == morph.analyze("geese")
-# A damaged root of the automaton of the forms (section 9) panics in the walk: verify gives a
-# ValueError only if the wheel is built with panic = "unwind"
+# A size that no node has panics in the walk of the automaton of the forms (section 9): verify gives a
+# ValueError only if the wheel is built with panic = "unwind". The sizes are one byte before the root,
+# or two if it has many transitions
 data = morph.path.read_bytes()
 at, sections = 16, []
 while at < len(data):
@@ -75,18 +76,18 @@ while at < len(data):
     at = (at + 8 + size + 7) // 8 * 8
 start, size = sections[8]
 root = start + int.from_bytes(data[start + size - 12 : start + size - 4], "little")
+damaged = bytearray(data)
+damaged[root - 2 : root] = b"\xff\xff"
+damaged[12:16] = zlib.crc32(damaged[16:]).to_bytes(4, "little")
 with tempfile.TemporaryDirectory() as directory:
-    for flip in (1, 2, 4, 8, 16, 32, 64, 128):
-        damaged = bytearray(data)
-        damaged[root] ^= flip
-        damaged[12:16] = zlib.crc32(damaged[16:]).to_bytes(4, "little")
-        path = Path(directory) / f"root-{flip}.dict"
-        path.write_bytes(damaged)
-        try:
-            Analyzer(path, verify=True)
-        except ValueError:
-            continue
-        raise AssertionError(f"a damaged dictionary is accepted: bit {flip} of the root")
+    path = Path(directory) / "damaged.dict"
+    path.write_bytes(damaged)
+    try:
+        Analyzer(path, verify=True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a damaged dictionary is accepted")
 assert "site-packages" in enmorph.__file__, enmorph.__file__
 # In Python without the GIL importing the module must not enable the GIL again
 if sysconfig.get_config_var("Py_GIL_DISABLED"):

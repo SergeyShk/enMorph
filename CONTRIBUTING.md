@@ -57,7 +57,7 @@ The pull request description answers two questions: what was done and why. If it
 - `crates/enmorph-build/` - the builder of the dictionary from the table of the export and the counts of the treebank, not published.
 - `crates/enmorph-py/` - the Python module `enmorph._enmorph` built with PyO3, not published separately.
 - `python/enmorph/` - the Python package.
-- `tests/` - tests of the Python package; `tests/test_docs.py` runs the examples of the documentation and compares its signatures with the code.
+- `tests/` - tests of the Python package; `tests/test_docs.py` runs the examples of the documentation and compares its signatures, properties and options with the code.
 - `docs/` - MkDocs (Material) documentation, `mkdocs.yml` - its navigation.
 - `data/` - the table of closed classes (determiners, pronouns, prepositions, conjunctions, auxiliaries) after UD English EWT, the weights of the paradigm model of unknown words and of the context model, and the analyses of sentences that check the context model.
 - `scripts/` - `wiktionary_snapshot.py` makes the snapshot of Wiktionary, `export_wiktionary.py` and `export_ud.py` export it and the counts of the treebank, `conventions.py` holds the conventions of the dictionary, `train_paradigms.py` trains the paradigm model (`data/en-paradigms.bin`), `train_context.py` the context model (`data/en-context.bin`), `figures.py` draws the figures of the documentation (`docs/img`), `compare.py` compares enMorph with other tools for the Comparison page (`uv run --with-editable . scripts/compare.py target/compare --chart docs/img/speed.svg`, the versions of the other packages pinned in `compare.py.lock`), `smoke.py` checks the installed package before publishing, `notices.py` writes the licenses of the crates.

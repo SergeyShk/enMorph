@@ -1,5 +1,5 @@
-"""The signatures of the documentation pages are those of the code, and the examples of every page, of
-the README and of the properties give the shown results"""
+"""The signatures, properties and options of the documentation pages are those of the code, and the
+examples of every page, of the README and of the properties give the shown results"""
 
 import ast
 import contextlib
@@ -72,6 +72,21 @@ def test_signatures_match_the_code():
         for name, params in SIGNATURE.findall(page.read_text(encoding="utf-8"))
     }
     assert written == {name: written_signature(target) for name, target in targets.items()}
+
+
+def rows(pattern: str, page: str) -> set[str]:
+    return set(re.findall(pattern, (DOCS / page).read_text(encoding="utf-8"), re.MULTILINE))
+
+
+def test_tables_match_the_code():
+    properties = {
+        name for name, value in vars(enmorph.Analysis).items() if inspect.isdatadescriptor(value)
+    }
+    assert rows(r"^\| `(\w+)` \|", "analysis.md") == properties
+    command = [sys.executable, "-m", "enmorph", "--help"]
+    usage = subprocess.run(command, capture_output=True, encoding="utf-8", check=True).stdout
+    options = set(re.findall(r"^  (?:-\w, |    )(--[\w-]+)", usage, re.MULTILINE))
+    assert rows(r"^\| (?:`-\w`, )?`(--[\w-]+)` \|", "cli.md") == options
 
 
 def pages_with(pattern: re.Pattern[str]):

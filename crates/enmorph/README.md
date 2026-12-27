@@ -32,7 +32,7 @@ let dictionary = enmorph::Dictionary::open("en.dict")?;
 
 ## Example
 
-```rust,no_run
+```rust
 use enmorph::Dictionary;
 
 fn main() -> Result<(), enmorph::Error> {

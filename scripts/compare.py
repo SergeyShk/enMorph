@@ -333,8 +333,12 @@ def enmorph_system(data: Path) -> System:
 
     def convert(text: Text, found: object) -> list[list[list[Candidate]]]:
         analyses = iter(found)
+        # Before 0.2.0 a word that nothing analyzes had no analyses
         return [
-            [[(a.lemma, a.pos, dict(a.feats)) for a in next(analyses)] for _ in s]
+            [
+                [(a.lemma, a.pos, dict(a.feats)) for a in next(analyses)] or [(w.lower(), "", {})]
+                for w in s
+            ]
             for s in text.words
         ]
 
@@ -932,7 +936,10 @@ def main() -> None:
         packages = ["enmorph", "simplemma", "spacy", "en-core-web-sm", "stanza", "torch"]
         packages += ["lemminflect"]
         environment = {"python": sys.version.split()[0]}
-        environment |= {package: metadata.version(package) for package in packages}
+        for package in packages:
+            # enMorph is not in the lock file: a run of other systems has none
+            with contextlib.suppress(metadata.PackageNotFoundError):
+                environment[package] = metadata.version(package)
         (data / "environment.json").write_text(json.dumps(environment, indent=2), encoding="utf-8")
         saved.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     report(results)

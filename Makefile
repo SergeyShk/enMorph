@@ -71,7 +71,7 @@ mypy: deps ## Check the types with mypy and the stubs of the module with stubtes
 	uv run mypy
 	uv run python -m mypy.stubtest $(PACKAGE)
 
-rust-lint: uv ## Check the Rust code with rustfmt and clippy
+rust-lint: uv ## Check the Rust code with rustfmt, clippy and rustdoc
 ifeq ($(MODE), ci)
 	cargo fmt --all --check
 else

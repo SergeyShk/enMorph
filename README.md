@@ -49,7 +49,7 @@ Wheels are built for Linux (Alpine included), macOS and Windows and for the free
 
 ## Usage
 
-```python
+```pycon
 >>> from enmorph import Analyzer
 
 >>> morph = Analyzer()
@@ -98,7 +98,7 @@ cd enMorph
 make deps        # create the environment, install the dependencies and build the Rust module
 make dictionary  # build the dictionary from the snapshot of Wiktionary and the counts of UD English EWT
 make test        # run the Python tests, the docstring examples (doctest) and the Rust tests
-make lint        # ruff, mypy, rustfmt and clippy
+make lint        # ruff, mypy, stubtest, rustfmt, clippy and rustdoc
 ```
 
 The full list of commands is `make help`. Before submitting changes, install the hooks that run the linters on commit and the tests on push:
