@@ -563,7 +563,7 @@ def test_analyzer_pickle(morph, tmp_path):
     path.write_bytes(morph.path.read_bytes())
     explicit = pickle.loads(pickle.dumps(Analyzer(path)))
     assert explicit.path == path
-    assert Analyzer(path).__reduce__()[1] == (path, False)
+    assert Analyzer(path).__reduce__()[1] == (str(path), False)
     # The dictionary of the package is kept without its path: another environment takes its own
     assert Analyzer().__reduce__()[1] == (None, False)
     assert pickle.loads(pickle.dumps(Analyzer(verify=True))).path == morph.path
@@ -957,35 +957,58 @@ def test_fork_while_a_thread_pickles_for_the_first_time(morph, tmp_path, words):
         assert set(exit_codes(children)) <= {0}
 
 
-FORK_WHILE_UNPICKLING = """
-import os, pickle, sys, threading, time
-import enmorph
+FORK_AT_FIRST_USE = """
+import os, pathlib, pickle, sys, threading, time  # pathlib: a first import itself locks
+import anyseg, enmorph
 
 data = sys.stdin.buffer.read()
-thread = threading.Thread(target=pickle.loads, args=(data,))
+path = os.path.join(os.path.dirname(enmorph.__file__), "data", "en.dict")
+# Unpickling makes the first analyzer of the process
+analyzer = None if sys.argv[1] == "unpickle" else enmorph.Analyzer(path)
+documents = [anyseg.Segmenter("en").segment("The cat sleeps.") for _ in range(51)]
+
+def unpickle():
+    assert pickle.loads(data).lemma == "goose"
+
+def annotate():
+    analyzer.annotate(documents.pop())
+
+def save():
+    assert str(pickle.loads(pickle.dumps(analyzer)).path) == path
+
+work = globals()[sys.argv[1]]
+sys.setswitchinterval(1e-6)
+thread = threading.Thread(target=work)
 thread.start()
 children = []
 while thread.is_alive() and len(children) < 50:
     pid = os.fork()
     if pid == 0:
-        os._exit(0 if pickle.loads(data).lemma == "goose" else 1)
+        work()
+        os._exit(0)
     children.append(pid)
+failed = 0
 deadline = time.monotonic() + 10
 while children and time.monotonic() < deadline:
-    children = [pid for pid in children if os.waitpid(pid, os.WNOHANG)[0] == 0]
+    for child in children[:]:
+        pid, status = os.waitpid(child, os.WNOHANG)
+        if pid:
+            children.remove(child)
+            failed += status != 0
     time.sleep(0.001)
 for pid in children:
     os.kill(pid, 9)
-sys.exit(f"{len(children)} hang" if children else 0)
+sys.exit(f"{len(children)} hang, {failed} fail" if children or failed else 0)
 """
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork")
-def test_fork_while_a_thread_unpickles_the_first_analysis(morph):
-    # The analyzer of unpickled analyses is made once in a process, so each time is a new process
+@pytest.mark.parametrize("work", ["unpickle", "annotate", "save"])
+def test_fork_while_a_thread_works_for_the_first_time(morph, work):
+    # What is made once in a process is made in a new process each time
     data = pickle.dumps(morph.analyze("geese")[0])
-    command = [sys.executable, "-W", "ignore", "-c", FORK_WHILE_UNPICKLING]
-    for _ in range(3):
+    command = [sys.executable, "-W", "ignore", "-c", FORK_AT_FIRST_USE, work]
+    for _ in range(5):
         subprocess.run(command, input=data, check=True)
 
 
