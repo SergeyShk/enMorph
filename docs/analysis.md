@@ -27,7 +27,7 @@ An analysis is an `Analysis` object returned by the `analyze`, `analyze_many` an
 | `pos` | `str` | UD part of speech: `NOUN`, `VERB`, `ADJ`, `DET`, `ADP` and so on |
 | `feats` | `dict[str, str]` | UD features: `{"Number": "Plur"}`; a new dictionary each time, changing it does not change the analysis |
 | `prob` | `float` | Share of the analysis among the analyses of the word; it sums to 1 over all of them |
-| `source` | `str` | Where the analysis comes from: `"dictionary"` - the word form is in the dictionary, `"rule"` - a rule by the shape of the token, `"guess"` - a [guessed analysis](#guess) of an unknown word |
+| `source` | `str` | Where the analysis comes from: `"dictionary"` - the word form is in the dictionary, `"rule"` - a rule by the shape of the token or the [`X`](#guess) of one that nothing analyzes, `"guess"` - a [guessed analysis](#guess) of an unknown word |
 
 ## Parts of speech and features { #ud }
 
@@ -71,7 +71,9 @@ A word that neither the dictionary nor the rules know gets guessed analyses, wit
 - a word with a hyphen whose last part is a name is first an adjective, then a name (`anti-American`), and one whose last part is a decade in digits is a noun (`mid-1980s`);
 - any other word is analyzed by the forms and inflection of the dictionary words with the same endings, which a model that reads the letters of the word chooses among: it learned from the words of the dictionary how a word of every part of speech and inflection ends, and prefers the features that the unknown words of the treebank have more often: `glorpiest` is the superlative of `glorpy`, `blorfed` the past of `blorf`.
 
-A guessed word has its forms, guessed too: `forms()` and `inflect()` work as for a word of the dictionary, with the forms in use of the table it was guessed by, without archaic or nonstandard forms and other spellings of the same features. `is_known` stays false for it. A word that no ending of the dictionary fits, such as `qzxw`, has no analyses, and a word with a capital or in capitals is a name of the rules ([order](#order)).
+A guessed word has its forms, guessed too: `forms()` and `inflect()` work as for a word of the dictionary, with the forms in use of the table it was guessed by, without archaic or nonstandard forms and other spellings of the same features. `is_known` stays false for it. A word with a capital or in capitals is a name of the rules ([order](#order)).
+
+A token that neither the dictionary, nor the rules, nor a guess analyze is `X` without features, with itself in lower case as the lemma and `source` equal to `"rule"`: `qzxw`, `привет`, a token with a space, an empty string. So every token has an analysis.
 
 === "Code"
 

@@ -24,7 +24,7 @@ pub struct Fields<'d> {
     pub pos: &'d str,
     /// `None` without features
     pub feats: Option<&'d str>,
-    /// The probability of the analysis; 0 without analyses
+    /// The probability of the analysis
     pub prob: f64,
 }
 
@@ -76,14 +76,16 @@ impl Dictionary {
             .map(|tokens| {
                 let mut analyses = Vec::new();
                 self.sentence_analyses(tokens, &mut analyses);
+                for (word, analyses) in tokens.iter().copied().flatten().zip(&mut analyses) {
+                    self.fill(word.as_ref(), analyses);
+                }
                 analyses
             })
             .collect())
     }
 
     /// The fields of CoNLL-U of the words of sentences by the first of their analyses, as
-    /// `sentences_analyses` orders them, pushed to `fields`; a word without analyses is in lower
-    /// case with the part of speech X
+    /// `sentences_analyses` orders them, pushed to `fields`
     #[doc(hidden)]
     pub fn sentences_fields<'d, S: AsRef<str>>(
         &'d self,
@@ -92,10 +94,8 @@ impl Dictionary {
         fields: &mut Vec<Fields<'d>>,
     ) -> Result<(), Error> {
         let analyses = self.sentences_analyses(sentences, context)?;
-        let words =
-            (sentences.iter()).flat_map(|tokens| tokens.iter().flat_map(|words| words.iter()));
-        for (word, analyses) in words.zip(analyses.into_iter().flatten()) {
-            fields.push(self.fields(word.as_ref(), analyses.into_iter().next()));
+        for mut analyses in analyses.into_iter().flatten() {
+            fields.push(self.fields(analyses.swap_remove(0)));
         }
         Ok(())
     }
@@ -182,6 +182,10 @@ impl Dictionary {
         }
         for (words, analyses) in words.iter().zip(&mut result) {
             self.by_neighbors(words, analyses);
+            // The model and the words around see such a word without analyses
+            for (word, analyses) in words.iter().zip(analyses) {
+                self.fill(word, analyses);
+            }
         }
         Ok(result)
     }
@@ -305,33 +309,17 @@ impl Dictionary {
     }
 
     /// The fields of CoNLL-U of an analysis of a word
-    fn fields(&self, word: &str, analysis: Option<Analysis>) -> Fields<'_> {
-        let tag = analysis
-            .as_ref()
-            .and_then(|analysis| self.ud_tag(analysis.ud));
-        match (analysis, tag) {
-            (Some(analysis), Some(tag)) => {
-                let feats = self.feats.get_or_build(|| {
-                    (self.ud_tags())
-                        .map(|tag| (tag.feats().len() > 0).then(|| tag.feats_string().into()))
-                        .collect()
-                });
-                let feats = feats
-                    .get(usize::from(analysis.ud))
-                    .and_then(Option::as_deref);
-                Fields {
-                    pos: tag.pos(),
-                    feats,
-                    prob: analysis.prob,
-                    lemma: lemma_line(analysis.lemma),
-                }
-            }
-            _ => Fields {
-                lemma: lemma_line(word.to_lowercase()),
-                pos: "X",
-                feats: None,
-                prob: 0.0,
-            },
+    fn fields(&self, analysis: Analysis) -> Fields<'_> {
+        let feats = self.feats.get_or_build(|| {
+            (self.ud_tags())
+                .map(|tag| (tag.feats().len() > 0).then(|| tag.feats_string().into()))
+                .collect()
+        });
+        Fields {
+            pos: self.ud_tag(analysis.ud).map_or("X", |tag| tag.pos()),
+            feats: (feats.get(usize::from(analysis.ud))).and_then(Option::as_deref),
+            prob: analysis.prob,
+            lemma: lemma_line(analysis.lemma),
         }
     }
 
@@ -340,8 +328,7 @@ impl Dictionary {
     /// chooses in its sentence, the first of `analyze_sentence`; the earlier values of the columns
     /// are replaced. The words of a multiword token are analyzed by the token: `do` of `don't` is
     /// an auxiliary, `'s` after a pronoun is a verb (`it's`), after `let` the pronoun `us` and
-    /// after a noun a possessive (`Bush's`), and `that` of `that's` is a pronoun. A word without
-    /// analyses gets its lower case as the lemma and the part of speech X
+    /// after a noun a possessive (`Bush's`), and `that` of `that's` is a pronoun
     ///
     /// ```
     /// # #[cfg(feature = "bundled")] {
@@ -398,10 +385,9 @@ impl Dictionary {
         let count = document.sentence_count();
         for start in (0..count).step_by(SENTENCE_GROUP) {
             let sentences = start..count.min(start + SENTENCE_GROUP);
-            let words = (sentences.clone()).flat_map(|sentence| document.sentence(sentence).words);
             let analyses = self.document_analyses(document, sentences, context)?;
-            for (word, list) in words.zip(analyses.into_iter().flatten()) {
-                fields.push(self.fields(document.form(word), list.into_iter().next()));
+            for mut analyses in analyses.into_iter().flatten() {
+                fields.push(self.fields(analyses.swap_remove(0)));
             }
         }
         Ok(fields)
@@ -704,7 +690,7 @@ mod tests {
         assert_eq!(annotated[2].2, "Polarity=Neg");
         assert_eq!(annotated[4].2, "_");
         // The columns of a document read from CoNLU-U are replaced; a line break of a form is a
-        // space of its lemma, and a word without analyses is in lower case
+        // space of its lemma, and a word that nothing analyzes is in lower case
         let mut read = read_conllu(
             "1\tQzxw\tx\tNOUN\t_\tA=B\t_\t_\t_\t_\n2\tq\u{2028}Z\t_\t_\t_\t_\t_\t_\t_\t_\n\n",
         )

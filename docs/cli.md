@@ -58,7 +58,7 @@ printf '1\tChildren\t_\t_\t_\t_\t2\tnsubj\t_\t_\n2\tplayed\t_\t_\t_\t_\t0\troot\
 
 ## Output formats { #formats }
 
-All formats except `jsonl` give every word its first analysis: the one the context model chooses or, with `--no-context`, the most probable one; `jsonl` writes all analyses of every word in this order. A word without analyses gets its lower case as the lemma and the part of speech `X`.
+All formats except `jsonl` give every word its first analysis: the one the context model chooses or, with `--no-context`, the most probable one; `jsonl` writes all analyses of every word in this order.
 
 ### lemmas
 

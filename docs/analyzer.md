@@ -51,7 +51,7 @@ The object keeps the absolute dictionary path in `path` of type `Path`, read-onl
 analyze(word)
 ```
 
-Analyses of the word form, the most probable first; the probabilities sum to 1. The dictionary finds a word in any case and as written otherwise: `cafe` is not `café`, while the typographic apostrophe `’` is read as `'`. The case changes the order: `apple` is first the fruit, `May` the month, `US` the country. A contraction is given by its words, as the segmenter splits it: `do` and `n't`, not `don't`; a text is analyzed with [`annotate`](#annotate) or the [command](cli.md). A word in lower case or with a lowercase part before a hyphen that the dictionary does not have is [guessed](analysis.md#guess); a token that nothing analyzes, such as `qzxw`, has no analyses.
+Analyses of the word form, the most probable first; the probabilities sum to 1. The dictionary finds a word in any case and as written otherwise: `cafe` is not `café`, while the typographic apostrophe `’` is read as `'`. The case changes the order: `apple` is first the fruit, `May` the month, `US` the country. A contraction is given by its words, as the segmenter splits it: `do` and `n't`, not `don't`; a text is analyzed with [`annotate`](#annotate) or the [command](cli.md). A word in lower case or with a lowercase part before a hyphen that the dictionary does not have is [guessed](analysis.md#guess). The list is never empty: a token that nothing analyzes, such as `qzxw` or an empty string, is `X` without features, and its lemma is the token in lower case.
 
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |
@@ -67,7 +67,7 @@ Exceptions:
     [(a.lemma, a.pos, round(a.prob, 3)) for a in morph.analyze("walks")]
     [(a.lemma, a.pos, a.source) for a in morph.analyze("Qzxw")]
     [(a.lemma, a.pos, a.source) for a in morph.analyze("glorpiest")]
-    morph.analyze("qzxw")
+    [(a.lemma, a.pos, a.source) for a in morph.analyze("qzxw")]
     ```
 
 === "Result"
@@ -76,7 +76,7 @@ Exceptions:
     [('walk', 'VERB', 0.92), ('walk', 'NOUN', 0.08), ('Walks', 'PROPN', 0.0)]
     [('Qzxw', 'PROPN', 'rule')]
     [('glorpy', 'ADJ', 'guess'), ('glorpey', 'ADJ', 'guess')]
-    []
+    [('qzxw', 'X', 'rule')]
     ```
 
 </div>
@@ -111,7 +111,7 @@ Exceptions:
 === "Result"
 
     ```
-    [2, 1, 0]
+    [2, 1, 1]
     ```
 
 </div>
@@ -127,7 +127,7 @@ Exceptions:
 lemmatize(words)
 ```
 
-Lemmas of the most probable analyses of the word forms, given as with [`analyze`](#analyze) (`do` and `n't` of `don't`); a word without analyses comes back in lower case. Equal lemmas are one string object, so the lemmas of a large text take little memory; the method releases the GIL.
+Lemmas of the most probable analyses of the word forms, given as with [`analyze`](#analyze) (`do` and `n't` of `don't`). Equal lemmas are one string object, so the lemmas of a large text take little memory; the method releases the GIL.
 
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |
@@ -199,7 +199,7 @@ Exceptions:
 annotate(document, *, context=True)
 ```
 
-Fills the columns `lemma`, `upos` and `feats` of the words of a document of the [anySeg](https://sergeyshk.github.io/anySeg/) segmenter with the analysis of every word that the context model chooses in its sentence, the first of [`analyze_sentence`](#analyze_sentence), and returns the same document; the earlier values of these columns are replaced. With `context=False` the analyses are ordered as [`analyze`](#analyze) orders them. The segmenter splits contractions and possessives into words, as Universal Dependencies does: `don't` is `do` + `n't`, `Bush's` is `Bush` + `'s`. The words of such a token are analyzed by the token: `do` of `don't` is an auxiliary, `'s` after a pronoun is a verb (`it's`, `there's`), after `let` the pronoun `us` and after a noun a possessive, and the word before a verb is a pronoun (`that` of `that's`). A capital at the start of a sentence says nothing of the case of the lemma: `May` there is first the verb `may`. A word without analyses gets its lower case as the lemma and the part of speech `X`. The method releases the GIL. enMorph does not depend on anySeg: the document is an `anyseg.Document` or an object with the same `column("form")`, `multiword_tokens` (a token has `words`, a word has `index`), `sentences` (a sentence has `words`) and `set_columns`; an object without `sentences` is one sentence.
+Fills the columns `lemma`, `upos` and `feats` of the words of a document of the [anySeg](https://sergeyshk.github.io/anySeg/) segmenter with the analysis of every word that the context model chooses in its sentence, the first of [`analyze_sentence`](#analyze_sentence), and returns the same document; the earlier values of these columns are replaced. With `context=False` the analyses are ordered as [`analyze`](#analyze) orders them. The segmenter splits contractions and possessives into words, as Universal Dependencies does: `don't` is `do` + `n't`, `Bush's` is `Bush` + `'s`. The words of such a token are analyzed by the token: `do` of `don't` is an auxiliary, `'s` after a pronoun is a verb (`it's`, `there's`), after `let` the pronoun `us` and after a noun a possessive, and the word before a verb is a pronoun (`that` of `that's`). A capital at the start of a sentence says nothing of the case of the lemma: `May` there is first the verb `may`. The method releases the GIL. enMorph does not depend on anySeg: the document is an `anyseg.Document` or an object with the same `column("form")`, `multiword_tokens` (a token has `words`, a word has `index`), `sentences` (a sentence has `words`) and `set_columns`; an object without `sentences` is one sentence.
 
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |

@@ -214,7 +214,8 @@ def sentences(
 def candidates(text: str, dictionary: Path) -> list[list[list[Candidate]]]:
     """
     Analyses of the words of every sentence of CoNLL-U, as the command gives them without the
-    context model
+    context model. The analyzer gives the model none of a word that nothing analyzes: its `X` is
+    the only one of the rules but `al.`
 
     Arguments:
         text (str): CoNLL-U
@@ -236,6 +237,7 @@ def candidates(text: str, dictionary: Path) -> list[list[list[Candidate]]]:
             [
                 (a["pos"], a["lemma"], a["feats"], a["source"], a["prob"])
                 for a in word["analyses"][:KMAX]
+                if (a["pos"], a["source"]) != ("X", "rule") or a["lemma"] == "al."
             ]
             for word in json.loads(line)["words"]
         ]

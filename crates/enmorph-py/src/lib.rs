@@ -315,8 +315,8 @@ type AnalysisState = (
 ///         spelling or the verbs of the form in other forms. In analyze_sentence, the share in
 ///         the context of the sentence
 ///     source (str): Where the analysis comes from: "dictionary", "rule" for a rule by the shape
-///         of the token, or "guess" for a guessed word that the dictionary does not have, in lower
-///         case or with a lowercase part before a hyphen
+///         of the token and for the "X" of one that nothing analyzes, or "guess" for a guessed word
+///         that the dictionary does not have, in lower case or with a lowercase part before a hyphen
 ///
 /// Example:
 ///     >>> from enmorph import Analyzer
@@ -1102,8 +1102,8 @@ impl Analyzer {
     ///     word (str): The word form
     ///
     /// Returns:
-    ///     list[Analysis]: The analyses, the most probable first; empty for a token that nothing
-    ///     analyzes
+    ///     list[Analysis]: The analyses, the most probable first; for a token that nothing
+    ///     analyzes, "X" without features with the token in lower case as the lemma
     ///
     /// Raises:
     ///     TypeError: If the word is not a string
@@ -1119,8 +1119,8 @@ impl Analyzer {
     ///     [('PROPN', 'rule')]
     ///     >>> [(analysis.lemma, analysis.source) for analysis in morph.analyze("glorpiest")]
     ///     [('glorpy', 'guess'), ('glorpey', 'guess')]
-    ///     >>> morph.analyze("qzxw")
-    ///     []
+    ///     >>> [(analysis.lemma, analysis.pos, analysis.source) for analysis in morph.analyze("qzxw")]
+    ///     [('qzxw', 'X', 'rule')]
     fn analyze(slf: &Bound<'_, Self>, word: &Bound<'_, PyAny>) -> PyResult<Vec<Py<Analysis>>> {
         let (this, word) = (slf.get(), text(word)?);
         this.convert(
@@ -1149,8 +1149,8 @@ impl Analyzer {
     /// Example:
     ///     >>> from enmorph import Analyzer
     ///     >>> analyses = Analyzer().analyze_many(["geese", "qzxw"])
-    ///     >>> [analysis.lemma for analysis in analyses[0]], analyses[1]
-    ///     (['goose'], [])
+    ///     >>> [(found[0].lemma, found[0].pos) for found in analyses]
+    ///     [('goose', 'NOUN'), ('qzxw', 'X')]
     fn analyze_many<'py>(
         slf: &Bound<'py, Self>,
         words: &Bound<'py, PyAny>,
@@ -1181,9 +1181,8 @@ impl Analyzer {
     /// Lemmas of a list of word forms
     ///
     /// Description:
-    ///     The lemma of the first analysis; a word without analyses comes back in lower case. The
-    ///     words are given as with analyze ("do" and "n't" of "don't"). The analysis goes without
-    ///     the GIL
+    ///     The lemma of the first analysis. The words are given as with analyze ("do" and "n't" of
+    ///     "don't"). The analysis goes without the GIL
     ///
     /// Arguments:
     ///     words (Iterable[str]): The word forms
@@ -1211,24 +1210,10 @@ impl Analyzer {
         while words.next_chunk()? {
             let lemmas = py.detach(|| {
                 (words.texts.iter())
-                    .map(|word| {
-                        let analysis = self.dictionary.analyze(word).into_iter().next();
-                        analysis.map(|analysis| analysis.lemma)
-                    })
+                    .map(|word| self.dictionary.analyze(word).swap_remove(0).lemma)
                     .collect::<Vec<_>>()
             });
-            for (number, lemma) in lemmas.into_iter().enumerate() {
-                let lemma = match lemma {
-                    Some(lemma) => lemma,
-                    // A word with lone surrogates comes back with them
-                    None => match words.original(number) {
-                        Some(word) => {
-                            result.append(word.call_method0(PyString::intern(py, "lower"))?)?;
-                            continue;
-                        }
-                        None => words.texts[number].to_lowercase(),
-                    },
-                };
+            for lemma in lemmas {
                 let object = match strings.get(&lemma) {
                     Some(object) => object.clone_ref(py),
                     None => {
@@ -1311,8 +1296,7 @@ impl Analyzer {
     ///     capital there says nothing of the case of the lemma ("The", "May"). The words of a
     ///     multiword token are analyzed by the token: "do" of "don't" is an auxiliary, "'s" after a
     ///     pronoun is a verb, after "let" the pronoun "us" and after a noun a possessive, and
-    ///     "that" of "that's" is a pronoun. A word without analyses gets its lower case as the
-    ///     lemma and the part of speech X; the earlier values of the columns are replaced. The
+    ///     "that" of "that's" is a pronoun. The earlier values of the columns are replaced. The
     ///     document is an anyseg.Document or an object with the same column("form"),
     ///     multiword_tokens (a token has words, a word has index), sentences (a sentence has words)
     ///     and set_columns; without sentences the document is one sentence. The analysis goes
@@ -1830,8 +1814,6 @@ struct Words<'py> {
     read: usize,
     /// The words of the chunk
     texts: Vec<String>,
-    /// Words of the chunk with lone surrogates, by their numbers in it
-    originals: Vec<(usize, Bound<'py, PyString>)>,
 }
 
 impl<'py> Words<'py> {
@@ -1858,14 +1840,12 @@ impl<'py> Words<'py> {
             iterator: iterator.fuse(),
             read: 0,
             texts: Vec::with_capacity(CHUNK),
-            originals: Vec::new(),
         })
     }
 
     /// Reads the next chunk of words; false at the end
     fn next_chunk(&mut self) -> PyResult<bool> {
         self.texts.clear();
-        self.originals.clear();
         for word in self.iterator.by_ref().take(CHUNK) {
             let word = word?;
             if !word.is_instance_of::<PyString>() {
@@ -1876,30 +1856,17 @@ impl<'py> Words<'py> {
                 )));
             }
             let word = word.cast_into::<PyString>()?;
-            let (text, replaced) = lossy(&word)?;
-            if replaced {
-                self.originals.push((self.texts.len(), word));
-            }
-            self.texts.push(text);
+            self.texts.push(lossy(&word)?);
             self.read += 1;
         }
         Ok(!self.texts.is_empty())
     }
-
-    /// The word of the chunk with lone surrogates as Python has it
-    fn original(&self, number: usize) -> Option<&Bound<'py, PyString>> {
-        let at = (self.originals)
-            .binary_search_by_key(&number, |&(known, _)| known)
-            .ok()?;
-        Some(&self.originals[at].1)
-    }
 }
 
-/// A Python string as a Rust string, and whether it changed: a lone surrogate (`surrogateescape`,
-/// `os.fsdecode`) is U+FFFD
-fn lossy(word: &Bound<'_, PyString>) -> PyResult<(String, bool)> {
+/// A Python string as a Rust string: a lone surrogate (`surrogateescape`, `os.fsdecode`) is U+FFFD
+fn lossy(word: &Bound<'_, PyString>) -> PyResult<String> {
     if let Ok(text) = word.to_str() {
-        return Ok((text.to_owned(), false));
+        return Ok(text.to_owned());
     }
     let encoded = word.call_method1("encode", ("utf-16-le", "surrogatepass"))?;
     let bytes = encoded.extract::<Vec<u8>>()?;
@@ -1909,7 +1876,7 @@ fn lossy(word: &Bound<'_, PyString>) -> PyResult<(String, bool)> {
         .iter()
         .map(|&pair| u16::from_le_bytes(pair))
         .collect();
-    Ok((String::from_utf16_lossy(&units), true))
+    Ok(String::from_utf16_lossy(&units))
 }
 
 /// A word as a Rust string; lone surrogates are replaced with U+FFFD
@@ -1917,7 +1884,7 @@ fn text(word: &Bound<'_, PyAny>) -> PyResult<String> {
     let Ok(word) = word.cast::<PyString>() else {
         return Err(type_error("A word must be a string", word));
     };
-    Ok(lossy(word)?.0)
+    lossy(word)
 }
 
 /// The first words of the sentences of a document in order, from its `sentences`; without them

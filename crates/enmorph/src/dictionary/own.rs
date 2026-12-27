@@ -983,7 +983,7 @@ mod tests {
         // An abbreviation is no form of another word
         let own = own.with_words([("blorfant", "want")]).unwrap();
         assert_eq!(words(own.forms(&own.analyze("blorfant")[0])), ["blorfant"]);
-        assert!(own.analyze("blorfan").is_empty());
+        assert!(own.analyze_at("blorfan", false).is_empty());
     }
 
     #[test]

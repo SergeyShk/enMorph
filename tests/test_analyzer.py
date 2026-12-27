@@ -264,9 +264,23 @@ def test_table_of_closed_classes():
 
 
 @pytest.mark.parametrize("word", ["", " ", "qzxw", "\u00ad", "a b", "Qz xw", "\x00", "\ud83d"])
-def test_tokens_without_analyses(morph, word):
-    assert morph.analyze(word) == []
+def test_every_token_has_an_analysis(morph, word):
+    (analysis,) = morph.analyze(word)
+    seen = {"\ud83d": "\ufffd"}.get(word, word)
+    assert (analysis.word, analysis.lemma, analysis.pos) == (seen, seen.lower(), "X")
+    assert (dict(analysis.feats), analysis.prob, analysis.source) == ({}, 1.0, "rule")
+    assert (analysis.forms(), analysis.inflect()) == ([analysis], seen)
+    assert pickle.loads(pickle.dumps(analysis)) == analysis
+    assert morph.lemmatize([word]) == [seen.lower()]
     assert not morph.is_known(word)
+
+
+def test_an_analysis_of_a_token_that_nothing_analyzes(morph):
+    # The word is without invisible characters and has its marks joined
+    analysis = morph.analyze("a\u0301b\u200b c")[0]
+    assert (analysis.word, analysis.lemma, analysis.pos) == ("áb c", "áb c", "X")
+    sentence = morph.analyze_sentence(["", "the", "qzxw", "house"])
+    assert [(a.pos, a.prob) for analyses in sentence[::2] for a in analyses] == [("X", 1.0)] * 2
 
 
 @pytest.mark.parametrize(
@@ -408,7 +422,7 @@ def test_is_known(morph):
 def test_analyze_many(morph):
     result = morph.analyze_many(["geese", "qzxw", "walks"])
     assert [analysis.lemma for analysis in result[0]] == ["goose"]
-    assert result[1] == []
+    assert [analysis.pos for analysis in result[1]] == ["X"]
     assert result[2] == morph.analyze("walks")
     assert morph.analyze_many([]) == []
     assert [len(analyses) for analyses in morph.analyze_many(iter(["walks"]))] == [
@@ -418,7 +432,7 @@ def test_analyze_many(morph):
 
 
 def test_lemmatize(morph):
-    # A name of the rules keeps its case, a word without analyses comes back in lower case
+    # A name of the rules keeps its case, a word that nothing analyzes is in lower case
     assert morph.lemmatize(["MICE", "Qzxw", "went", "Americans", "1,000", "Qz xw"]) == [
         "mouse",
         "Qzxw",
@@ -496,10 +510,9 @@ def test_a_word_must_be_a_string(morph, method, word):
 
 
 def test_surrogates(morph):
-    assert morph.analyze("walk\udc80") == []
-    # A word without analyses comes back in lower case as it is, with its lone surrogates
-    assert morph.lemmatize(["walk\udc80", "WA\udcffLK"]) == ["walk\udc80", "wa\udcfflk"]
-    assert morph.analyze_many(["\ud83d"]) == [[]]
+    # A lone surrogate is U+FFFD
+    assert morph.analyze("walk\udc80") == morph.analyze("walk\ufffd")
+    assert morph.lemmatize(["walk\udc80", "WA\udcffLK"]) == ["walk\ufffd", "wa\ufffdlk"]
 
 
 def test_analysis_is_immutable(morph):
@@ -1579,10 +1592,9 @@ def test_analyze_sentence(morph):
     assert alike[0].prob > 0.9 > 0.1 > alike[1].prob
     assert morph.analyze_sentence(iter(("fish",)))[0][0].pos in {"NOUN", "VERB"}
     assert morph.analyze_sentence([]) == []
-    # The first word starts the sentence, a word without analyses has none
+    # The first word starts the sentence
     sentence = morph.analyze_sentence(['"', "May", "I", "go", "?"])
     assert (sentence[1][0].lemma, sentence[1][0].pos) == ("may", "AUX")
-    assert morph.analyze_sentence(["qzxw", "is", "here"])[0] == []
 
 
 @pytest.mark.parametrize(
@@ -1667,6 +1679,10 @@ def test_model_as_trained(morph):
         forms = [form for form, _ in words.values()]
         analyses = morph.analyze_sentence(forms)
         for (form, expected), found in zip(words.values(), analyses, strict=True):
+            if not expected:
+                # The model does not see the analysis of a word that nothing analyzes
+                assert [(a.pos, a.source) for a in found] == [("X", "rule")], form
+                continue
             tags = [
                 "|".join(f"{k}={v}" for k, v in sorted(a.feats.items()) if k != "Abbr") or "_"
                 for a in found

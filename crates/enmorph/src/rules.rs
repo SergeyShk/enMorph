@@ -34,8 +34,8 @@ enum Tag {
     ShortName,
     /// `etc.`
     ShortNouns,
-    /// `al.` of `et al.`
-    Foreign,
+    /// `al.` of `et al.` and a token that nothing analyzes
+    Other,
     /// `thx`
     ShortNoun,
     Interjection,
@@ -299,6 +299,11 @@ impl Rules {
     /// The tag of a name in the singular
     pub fn name(&self) -> u16 {
         self.0[Tag::Name as usize]
+    }
+
+    /// The tag of a token that nothing analyzes
+    pub fn other(&self) -> u16 {
+        self.0[Tag::Other as usize]
     }
 
     /// The tag of a decade in digits
@@ -727,7 +732,7 @@ fn abbreviation(token: &str) -> Option<(&'static str, Tag, f64)> {
         return Some(("etc.", Tag::ShortNouns, 1.0));
     }
     if is("al.") {
-        return Some(("al.", Tag::Foreign, 1.0));
+        return Some(("al.", Tag::Other, 1.0));
     }
     if is("a.m.") || is("a.m") || token == "AM" {
         return Some(("a.m.", Tag::Noun, if token == "AM" { AM } else { 1.0 }));

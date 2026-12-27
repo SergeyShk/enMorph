@@ -1625,17 +1625,17 @@ mod tests {
                 .collect();
             assert_eq!(firsts, expected, "{text}");
         }
-        // A word without analyses has none
+        // A word that nothing analyzes
         assert_eq!(
             lines[1],
-            "{\"text\": \"qzxw\", \"words\": [{\"word\": \"qzxw\", \"analyses\": []}]}"
+            "{\"text\": \"qzxw\", \"words\": [{\"word\": \"qzxw\", \"analyses\": [{\"word\": \"qzxw\", \"lemma\": \"qzxw\", \"pos\": \"X\", \"feats\": {}, \"prob\": 1, \"source\": \"rule\"}]}]}"
         );
         // Tabs and line breaks of a word are spaces in its line of TSV
         let tsv = output(
             &["-f", "tsv", "-i", "conllu"],
             "1\tq\u{2028}z\t_\t_\t_\t_\t_\t_\t_\t_\n",
         );
-        assert_eq!(tsv, "q z\tq z\tX\t_\t0\n\n");
+        assert_eq!(tsv, "q z\tq z\tX\t_\t1\n\n");
     }
 
     #[test]

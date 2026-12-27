@@ -669,7 +669,7 @@ mod tests {
             .unwrap();
         let dictionary = Dictionary::from_bytes(&builder.build().unwrap()).unwrap();
         // `dog` and `hat` are two lexemes of a table: no sample
-        assert!(dictionary.analyze("zoras").is_empty());
+        assert!(dictionary.analyze_at("zoras", false).is_empty());
     }
 
     #[test]
@@ -735,9 +735,14 @@ mod tests {
     fn what_is_not_guessed() {
         let dictionary = dictionary(None);
         // A table of one lexeme gives no guess: `zaos` is not `chaos`
-        assert!(!dictionary.analyze("zaos").iter().any(|a| a.lemma == "zaos"));
+        assert!(
+            !dictionary
+                .analyze_at("zaos", false)
+                .iter()
+                .any(|a| a.lemma == "zaos")
+        );
         // Nor does a lemma with capitals: `zammen` is no `Zammen`
-        assert!(dictionary.analyze("zammen").is_empty());
+        assert!(dictionary.analyze_at("zammen", false).is_empty());
         // A stem without a vowel, a word shorter than three letters, other tokens
         for word in ["zrks", "ks", "-s", "s-", "a1s"] {
             assert!(
@@ -749,8 +754,8 @@ mod tests {
             );
         }
         let long = "a".repeat(70) + "s";
-        assert!(dictionary.analyze(&long).is_empty());
+        assert!(dictionary.analyze_at(&long, false).is_empty());
         // The last part of a word with a hyphen is no word of a closed class
-        assert!(dictionary.analyze("all-the").is_empty());
+        assert!(dictionary.analyze_at("all-the", false).is_empty());
     }
 }
