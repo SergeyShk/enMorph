@@ -4,7 +4,11 @@ Every analysis knows its lexeme - the forms of the word with the same lemma and 
 
 ## Forms of the lexeme { #forms }
 
-`forms()` returns the forms as analyses like those of `analyze`, with `prob` equal to 1. The lemma goes first, then the paradigm: for a verb or an auxiliary the infinitive, the gerund, the participles and the finite forms by mood, tense, number and person, for a noun or a name by number, for an adjective or an adverb by degree, for a pronoun or a determiner by number, person, gender and case. Variants - other spellings, contractions, misspellings, archaic and nonstandard forms - follow the paradigm; an archaic form that does not begin as the forms in use is a lexeme of its own, with only its own spellings among its forms (`ywalked` of `walk`). An analysis equals its form from `forms()`: the probability takes no part in the comparison. An analysis of a [rule](analysis.md#order) is its only form, a [guessed](analysis.md#guess) word has the forms in use of the table it was guessed by, and an [own word](analyzer.md#words) those of its sample.
+``` {.python .signature}
+forms()
+```
+
+Returns the forms as analyses like those of `analyze`, with `prob` equal to 1. The lemma goes first, then the paradigm: for a verb or an auxiliary the infinitive, the gerund, the participles and the finite forms by mood, tense, number and person, for a noun or a name by number, for an adjective or an adverb by degree, for a pronoun or a determiner by number, person, gender and case. Variants - other spellings, contractions, misspellings, archaic and nonstandard forms - follow the paradigm; an archaic form that does not begin as the forms in use is a lexeme of its own, with only its own spellings among its forms (`ywalked` of `walk`). An analysis equals its form from `forms()`: the probability takes no part in the comparison. An analysis of a [rule](analysis.md#order) is its only form, a [guessed](analysis.md#guess) word has the forms in use of the table it was guessed by, and an [own word](analyzer.md#words) those of its sample.
 
 === "Code"
 
@@ -30,7 +34,11 @@ Every analysis knows its lexeme - the forms of the word with the same lemma and 
 
 ## Form by features { #inflect }
 
-`inflect(**feats)` returns the form with the given features as a string, spelled like the `word` of an analysis: in lower case, or as the token for an analysis of a rule. The features that are not given are kept where possible: `walks` in the past is `walked`, in the first person `walk`. An infinitive or a gerund asked for a tense, a mood, a person or a number gives a finite form, not a participle.
+``` {.python .signature}
+inflect(**feats)
+```
+
+Returns the form with the given features as a string, spelled like the `word` of an analysis: in lower case, or as the token for an analysis of a rule. The features that are not given are kept where possible: `walks` in the past is `walked`, in the first person `walk`. An infinitive or a gerund asked for a tense, a mood, a person or a number gives a finite form, not a participle.
 
 === "Code"
 

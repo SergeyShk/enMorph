@@ -23,14 +23,14 @@ The Rust module is built when the package is installed into the environment; `uv
 
 The paradigm model, which chooses the analyses of an unknown lowercase word among the forms of the dictionary words with its endings, is trained by `scripts/train_paradigms.py` (`uv run --with-editable . scripts/train_paradigms.py`, a few minutes on the CPU) on the words of the dictionary itself, weighted by how often the lowercase words of the training part of the treebank that the dictionary has not have their tags (`--treebanks`, the files that `scripts/export_ud.py` downloads to `target/ud/raw`): it writes `data/en-paradigms.bin`. A change of the dictionary words, tables or counts needs a new model: the dictionary is built without it (three arguments of `enmorph-build`), the model is trained with that dictionary, and the dictionary is built with the model. A model trained again replaces the one of the repository only when it chooses better on held-out lexemes and on the unknown words of the development parts of the treebanks.
 
-The context model, which orders the analyses of a word by the words of its sentence, is trained by `scripts/train_context.py` (`uv run --with-editable . scripts/train_context.py`, a few minutes on the CPU) on the training parts of UD English EWT and of the genres of UD English GUM with open texts (pinned commits, checked by SHA-256): it writes `data/en-context.bin` and `data/en-context-check.tsv`, the analyses of sentences of EWT dev that a test compares with the analyzer. A change of the analyses of the dictionary (new parts of speech or features, other candidates) needs a new model: the builder refuses a dictionary with tags the model was not trained with, so the dictionary is built with the paradigm model and without the context model (four arguments of `enmorph-build`), the model is trained with it, and the dictionary is built with both models.
+The context model, which orders the analyses of a word by the words of its sentence, is trained by `scripts/train_context.py` (`uv run --with-editable . scripts/train_context.py`, a few minutes on the CPU) on the training parts of UD English EWT and of the genres of UD English GUM with open texts (pinned commits, checked by SHA-256): it writes `data/en-context.bin` and `data/en-context-check.tsv`, the analyses of sentences of EWT dev that a test compares with the analyzer; with `--check-only` it writes only the second file, by the weights of the repository, after a change of the dictionary that keeps its tags. A change of the analyses of the dictionary (new parts of speech or features, other candidates) needs a new model: the builder refuses a dictionary with tags the model was not trained with, so the dictionary is built with the paradigm model and without the context model (`-` in its place), the model is trained with it, and the dictionary is built with both models.
 
 ## Checks
 
 Before submitting a pull request, these must pass:
 
 ```bash
-make lint        # ruff check --fix, ruff format (code and Python in Markdown), mypy, cargo fmt, cargo clippy
+make lint        # ruff check --fix, ruff format (code and Python in Markdown), mypy, stubtest, cargo fmt, cargo clippy, cargo doc
 make test-cov    # pytest with docstring examples (doctest) and the coverage threshold, cargo test
 make docs-build  # mkdocs build --strict, if the documentation changed
 ```
@@ -57,7 +57,7 @@ The pull request description answers two questions: what was done and why. If it
 - `crates/enmorph-build/` - the builder of the dictionary from the table of the export and the counts of the treebank, not published.
 - `crates/enmorph-py/` - the Python module `enmorph._enmorph` built with PyO3, not published separately.
 - `python/enmorph/` - the Python package.
-- `tests/` - tests of the Python package.
+- `tests/` - tests of the Python package; `tests/test_docs.py` runs the examples of the documentation and compares its signatures with the code.
 - `docs/` - MkDocs (Material) documentation, `mkdocs.yml` - its navigation.
 - `data/` - the table of closed classes (determiners, pronouns, prepositions, conjunctions, auxiliaries) after UD English EWT, the weights of the paradigm model of unknown words and of the context model, and the analyses of sentences that check the context model.
 - `scripts/` - `wiktionary_snapshot.py` makes the snapshot of Wiktionary, `export_wiktionary.py` and `export_ud.py` export it and the counts of the treebank, `conventions.py` holds the conventions of the dictionary, `train_paradigms.py` trains the paradigm model (`data/en-paradigms.bin`), `train_context.py` the context model (`data/en-context.bin`), `figures.py` draws the figures of the documentation (`docs/img`), `compare.py` compares enMorph with other tools for the Comparison page (`uv run --with-editable . scripts/compare.py target/compare --chart docs/img/speed.svg`, the versions of the other packages pinned in `compare.py.lock`), `smoke.py` checks the installed package before publishing, `notices.py` writes the licenses of the crates.

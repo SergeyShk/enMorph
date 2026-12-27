@@ -333,12 +333,8 @@ def enmorph_system(data: Path) -> System:
 
     def convert(text: Text, found: object) -> list[list[list[Candidate]]]:
         analyses = iter(found)
-        # A word without analyses keeps its lowercase form as the lemma, as `lemmatize` gives it
         return [
-            [
-                [(a.lemma, a.pos, dict(a.feats)) for a in next(analyses)] or [(w.lower(), "", {})]
-                for w in s
-            ]
+            [[(a.lemma, a.pos, dict(a.feats)) for a in next(analyses)] for _ in s]
             for s in text.words
         ]
 

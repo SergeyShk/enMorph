@@ -1,12 +1,12 @@
 //! Builder of the dictionary of enMorph: `enmorph-build <export directory> <counts directory>
-//! <dictionary file> [<paradigm model> [<context model>]]`. The export is `lexemes.tsv` (lemma,
+//! <dictionary file> [<context model> [<paradigm model>]]`. The export is `lexemes.tsv` (lemma,
 //! part of speech, form, features, `variant` for another spelling or a rare form, `old` for an old
 //! form, `nonstandard` for a nonstandard one or `_`, the place in the table of the source or `_`),
 //! `variants.tsv` (lemma, part of speech, the lemma of its spelling in another region, in lower
 //! case), `senses.tsv` (lemma, part of speech, how many senses in use) and `meta.json`, written by
 //! `scripts/export_wiktionary.py`; the counts are `analyses.tsv`, `pos.tsv` and `sources.json`,
-//! written by `scripts/export_ud.py`; the paradigm model is a file of `scripts/train_paradigms.py`
-//! and the context model of `scripts/train_context.py`, `-` or none for a dictionary without it
+//! written by `scripts/export_ud.py`; the context model is a file of `scripts/train_context.py` and
+//! the paradigm model of `scripts/train_paradigms.py`, `-` or none for a dictionary without it
 
 mod frequencies;
 
@@ -225,8 +225,8 @@ fn build(
     export: &Path,
     counts: &Path,
     output: &Path,
-    paradigms: Option<&Path>,
     context: Option<&Path>,
+    paradigms: Option<&Path>,
 ) -> Result<usize, Error> {
     let mut builder = Builder::new();
     let mut meta = joined(
@@ -384,16 +384,16 @@ fn main() -> ExitCode {
     fn model(path: &str) -> Option<&Path> {
         (path != "-").then(|| Path::new(path))
     }
-    let (export, counts, output, paradigms, context) = match args.as_slice() {
+    let (export, counts, output, context, paradigms) = match args.as_slice() {
         [export, counts, output] => (export, counts, output, None, None),
-        [export, counts, output, paradigms] => (export, counts, output, model(paradigms), None),
-        [export, counts, output, paradigms, context] => {
-            (export, counts, output, model(paradigms), model(context))
+        [export, counts, output, context] => (export, counts, output, model(context), None),
+        [export, counts, output, context, paradigms] => {
+            (export, counts, output, model(context), model(paradigms))
         }
         _ => {
             eprintln!(
                 "usage: enmorph-build <export directory> <counts directory> <dictionary file> \
-                 [<paradigm model> [<context model>]], - for no model"
+                 [<context model> [<paradigm model>]], - for no model"
             );
             return ExitCode::FAILURE;
         }
@@ -402,8 +402,8 @@ fn main() -> ExitCode {
         Path::new(export),
         Path::new(counts),
         Path::new(output),
-        paradigms,
         context,
+        paradigms,
     ) {
         Ok(size) => {
             println!("{output}: {size} bytes");

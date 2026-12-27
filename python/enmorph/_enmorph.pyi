@@ -37,7 +37,7 @@ class Analysis:
         """Share of the analysis among the analyses of the word"""
 
     @property
-    def source(self) -> str:
+    def source(self) -> Literal["dictionary", "rule", "guess"]:
         """Where the analysis comes from: "dictionary", "rule" or "guess\""""
 
     def forms(self) -> list[Analysis]:
